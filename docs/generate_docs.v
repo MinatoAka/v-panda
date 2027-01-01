@@ -51,6 +51,9 @@ fn stable_titles() map[string]bool {
 		'pub struct Page':                                                true
 		'pub fn (mut p Page) evaluate_string(expression string) !string': true
 		'pub fn (mut p Page) goto(url string) !':                         true
+		'pub struct GotoOptions':                                         true
+		'pub fn (mut p Page) goto_with(url string, opts GotoOptions) !':  true
+		'pub fn (mut p Page) screenshot_options(path string, full_page bool) !int': true
 		'pub fn (mut p Page) content() !string':                          true
 		'pub fn (mut p Page) text() !string':                             true
 		'pub fn (mut p Page) readable_text() !string':                    true

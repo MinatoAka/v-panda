@@ -43,6 +43,10 @@ CI fails when it drifts.
   where the backend supports `Input` (clear capability error
   otherwise); verified live on Lightpanda (evaluate paths) and Termux
   Chromium (native paths) via `examples/input_more`.
+- Navigation/screenshot options: `goto_with` (per-call timeout,
+  `wait_until` load/domcontentloaded/networkidle) and
+  `screenshot_options` full-page capture; helper ops accept the same
+  fields.
 - Documentation language: all source doc comments and error messages
   translated to English (the generated `docs/api.md` is now fully
   English); README/examples aligned.

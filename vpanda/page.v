@@ -115,12 +115,35 @@ fn first_line(s string, max_len int) string {
 	return line
 }
 
+// GotoOptions tunes a single navigation.
+pub struct GotoOptions {
+pub:
+	timeout_ms int = 0 // 0 = Browser.call_timeout_ms
+	wait_until string = 'load' // load | domcontentloaded | networkidle
+}
+
 // goto navigates and waits for the lifecycle to finish: the load event
 // when it arrives, otherwise document.readyState complete/interactive —
 // until the timeout.
 pub fn (mut p Page) goto(url string) ! {
+	p.goto_with(url, GotoOptions{})!
+}
+
+// goto_with is goto with per-call options: timeout_ms overrides the
+// browser default for this navigation; wait_until 'networkidle' also
+// waits for the network to go quiet (500ms) after the load lifecycle,
+// 'domcontentloaded' returns as soon as the readyState fallback sees
+// interactive/complete instead of requiring the load event.
+pub fn (mut p Page) goto_with(url string, opts GotoOptions) ! {
+	if opts.wait_until != 'load' && opts.wait_until != 'domcontentloaded'
+		&& opts.wait_until != 'networkidle' {
+		return error('unknown wait_until: ${opts.wait_until} (use load|domcontentloaded|networkidle)')
+	}
 	mut b := p.browser
-	timeout := b.call_timeout_ms
+	mut timeout := b.call_timeout_ms
+	if opts.timeout_ms > 0 {
+		timeout = opts.timeout_ms
+	}
 
 	// Drain stale load events from the initial page (about:blank also
 	// fires Page.loadEventFired, queued in Browser.events) — without
@@ -143,26 +166,34 @@ pub fn (mut p Page) goto(url string) ! {
 	p.last_url = url
 
 	deadline := time.now().unix_milli() + i64(timeout)
+	mut loaded := false
 	for time.now().unix_milli() < deadline {
-		if p.load_done(url) {
-			return
+		if p.load_done(url, opts.wait_until == 'domcontentloaded') {
+			loaded = true
+			break
 		}
 		time.sleep(100 * time.millisecond)
 	}
-	return error('page did not finish loading within ${timeout}ms: ${url}')
+	if !loaded {
+		return error('page did not finish loading within ${timeout}ms: ${url}')
+	}
+	if opts.wait_until == 'networkidle' {
+		p.wait_for_network_idle(500)!
+	}
 }
 
 // load_done: a fresh load event after the drain, or the readyState
 // 'complete' fallback whose document is already the target document
 // (location.href matches) — the old page's readyState does not count.
-fn (mut p Page) load_done(url string) bool {
+fn (mut p Page) load_done(url string, allow_interactive bool) bool {
 	mut b := p.browser
 	if ev := b.events.take_event(p.session_id, 'Page.loadEventFired') {
 		assert ev.event_method() == 'Page.loadEventFired'
 		return true
 	}
 	f := p.evaluate_frame('document.readyState') or { return false }
-	if remote_str(f, 'value') != 'complete' {
+	state := remote_str(f, 'value')
+	if state != 'complete' && !(allow_interactive && state == 'interactive') {
 		return false
 	}
 	fh := p.evaluate_frame('location.href') or { return false }
@@ -437,10 +468,20 @@ pub fn (mut p Page) type_text(selector string, text string) ! {
 // is not pixel-accurate (the engine does not paint), on Chromium the
 // capture is real.
 pub fn (mut p Page) screenshot(path string) !int {
+	return p.screenshot_options(path, false)
+}
+
+// screenshot_options is screenshot with a fullPage toggle:
+// captureBeyondViewport asks the engine for content beyond the viewport.
+pub fn (mut p Page) screenshot_options(path string, full_page bool) !int {
 	mut b := p.browser
-	frame := b.call_cdp('screenshot', 'Page.captureScreenshot', json2.Any(map[string]json2.Any{
+	mut params := map[string]json2.Any{
 		'format': 'png',
-	}), p.session_id, b.call_timeout_ms)!
+	}
+	if full_page {
+		params['captureBeyondViewport'] = true
+	}
+	frame := b.call_cdp('screenshot', 'Page.captureScreenshot', json2.Any(params), p.session_id, b.call_timeout_ms)!
 	data_b64 := result_str(frame, 'data')
 	if data_b64 == '' || data_b64 == 'null' {
 		return error('screenshot: backend ${b.pipeline.backend_name} returned no data')

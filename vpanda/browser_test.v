@@ -6,6 +6,10 @@ fn test_launch_option_defaults() {
 	assert opts.auto_download
 	assert opts.launch_timeout_ms == 30000
 	assert opts.backend == .lightpanda
+
+	gopts := GotoOptions{}
+	assert gopts.timeout_ms == 0
+	assert gopts.wait_until == 'load'
 }
 
 fn test_mapped_session_follows_chain() {

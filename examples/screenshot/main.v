@@ -31,6 +31,17 @@ fn run() ! {
 		return error('file screenshot bukan PNG (backend ${name})')
 	}
 	println('SCREENSHOT_OK backend=${name}')
+
+	full_path := '${target}.full.png'
+	full_n := page.screenshot_options(full_path, true) or {
+		println('SCREENSHOT_FULLPAGE_UNSUPPORTED backend=${name}: ${err}')
+		return
+	}
+	println('SCREENSHOT_FULLPAGE_BYTES: ${full_n} path=${full_path}')
+	if full_n <= 0 {
+		return error('full-page screenshot returned 0 bytes')
+	}
+	println('SCREENSHOT_FULLPAGE_OK backend=${name}')
 }
 
 fn main() {

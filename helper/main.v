@@ -50,6 +50,14 @@ fn req_num(m map[string]json2.Any, key string) f64 {
 	}
 }
 
+fn req_bool(m map[string]json2.Any, key string) bool {
+	v := m[key] or { json2.null }
+	return match v {
+		bool { v }
+		else { false }
+	}
+}
+
 fn any_str(v json2.Any) string {
 	return match v {
 		string { v }
@@ -96,7 +104,11 @@ fn (mut h Helper) handle(req map[string]json2.Any) !json2.Any {
 		}
 		'goto' {
 			mut p := h.page_of(req)!
-			p.goto(req_str(req, 'url'))!
+			wait_until := req_str(req, 'wait_until')
+			p.goto_with(req_str(req, 'url'), vpanda.GotoOptions{
+				timeout_ms: req_int(req, 'timeout_ms')
+				wait_until: if wait_until != '' { wait_until } else { 'load' }
+			})!
 			return json2.Any(map[string]json2.Any{
 				'url': req_str(req, 'url')
 			})
@@ -174,7 +186,7 @@ fn (mut h Helper) handle(req map[string]json2.Any) !json2.Any {
 		}
 		'screenshot' {
 			mut p := h.page_of(req)!
-			n := p.screenshot(req_str(req, 'path'))!
+			n := p.screenshot_options(req_str(req, 'path'), req_bool(req, 'full_page'))!
 			return json2.Any(map[string]json2.Any{
 				'bytes': n
 			})

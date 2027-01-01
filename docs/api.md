@@ -210,11 +210,31 @@ consumers that need structured values, not text.
 evaluate_string runs an expression and returns result.value as a
 string (non-string values are JSON-serialized).
 
+#### `pub struct GotoOptions`
+
+GotoOptions tunes a single navigation.
+
+```v
+pub struct GotoOptions {
+pub:
+timeout_ms int = 0 // 0 = Browser.call_timeout_ms
+wait_until string = 'load' // load | domcontentloaded | networkidle
+}
+```
+
 #### `pub fn (mut p Page) goto(url string) !`
 
 goto navigates and waits for the lifecycle to finish: the load event
 when it arrives, otherwise document.readyState complete/interactive —
 until the timeout.
+
+#### `pub fn (mut p Page) goto_with(url string, opts GotoOptions) !`
+
+goto_with is goto with per-call options: timeout_ms overrides the
+browser default for this navigation; wait_until 'networkidle' also
+waits for the network to go quiet (500ms) after the load lifecycle,
+'domcontentloaded' returns as soon as the readyState fallback sees
+interactive/complete instead of requiring the load event.
 
 #### `pub fn (mut p Page) content() !string`
 
@@ -299,6 +319,11 @@ the byte count. Best-effort: a backend refusing Page.captureScreenshot
 produces a clear backend-contextual error — on Lightpanda the result
 is not pixel-accurate (the engine does not paint), on Chromium the
 capture is real.
+
+#### `pub fn (mut p Page) screenshot_options(path string, full_page bool) !int`
+
+screenshot_options is screenshot with a fullPage toggle:
+captureBeyondViewport asks the engine for content beyond the viewport.
 
 #### `pub fn (mut p Page) wait_for_function(expression string) !`
 

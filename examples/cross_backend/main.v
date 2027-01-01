@@ -11,7 +11,9 @@ fn run() ! {
 	name := if backend == .chromium { 'chromium' } else { 'lightpanda' }
 
 	mut page := browser.new_page()!
-	page.goto('https://example.com')!
+	page.goto_with('https://example.com', vpanda.GotoOptions{
+		wait_until: 'networkidle'
+	})!
 	// Note: example.com currently has no <h1> (verified from
 	// Lightpanda's DOM tag list) — the stable marker is <p>.
 	page.wait_for_selector('p')!
