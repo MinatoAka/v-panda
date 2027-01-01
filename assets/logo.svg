@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="v-panda logo">
+  <title>v-panda</title>
+  <circle cx="128" cy="128" r="120" fill="#E9F5F1"/>
+  <circle cx="64" cy="68" r="34" fill="#23272E"/>
+  <circle cx="192" cy="68" r="34" fill="#23272E"/>
+  <circle cx="64" cy="68" r="17" fill="#3A4048"/>
+  <circle cx="192" cy="68" r="17" fill="#3A4048"/>
+  <ellipse cx="128" cy="142" rx="88" ry="80" fill="#FFFFFF" stroke="#23272E" stroke-width="5"/>
+  <ellipse cx="93" cy="133" rx="20" ry="29" fill="#23272E" transform="rotate(-18 93 133)"/>
+  <ellipse cx="163" cy="133" rx="20" ry="29" fill="#23272E" transform="rotate(18 163 133)"/>
+  <circle cx="98" cy="129" r="5.5" fill="#FFFFFF"/>
+  <circle cx="158" cy="129" r="5.5" fill="#FFFFFF"/>
+  <ellipse cx="72" cy="170" rx="11" ry="6.5" fill="#FDA4AF" opacity="0.55"/>
+  <ellipse cx="184" cy="170" rx="11" ry="6.5" fill="#FDA4AF" opacity="0.55"/>
+  <ellipse cx="128" cy="169" rx="10" ry="7" fill="#23272E"/>
+  <path d="M128 176 q0 10 -11 12" fill="none" stroke="#23272E" stroke-width="4" stroke-linecap="round"/>
+  <path d="M128 176 q0 10 11 12" fill="none" stroke="#23272E" stroke-width="4" stroke-linecap="round"/>
+  <path d="M94 208 L162 208 L128 242 Z" fill="#14B8A6"/>
+  <circle cx="128" cy="209" r="9" fill="#0D9488" stroke="#0B6E63" stroke-width="3"/>
+</svg>

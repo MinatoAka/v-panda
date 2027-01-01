@@ -1,14 +1,26 @@
-# v-panda
+<p align="center">
+  <img src="assets/logo.svg" alt="v-panda logo" width="160">
+</p>
 
-Headless browser automation for V, on top of Lightpanda via CDP. A
-client-side intervention pipeline routes every call to the best operation
-for the active backend (native CDP or `evaluate` fallback) and normalizes
-the result — text-first, built for small machines (Android/Termux ARM
-first).
+<h1 align="center">v-panda</h1>
 
-The browser engine is **Lightpanda, an external AGPL-3.0 process**; this
-repository is only its MIT-licensed V client wrapper — not an engine
-fork, and not affiliated with Lightpanda.
+<p align="center">
+  <strong>Headless browser automation for V, on top of Lightpanda via CDP.</strong><br>
+  Puppeteer-style facade in pure V — text-first, built for small machines (Termux/ARM)
+</p>
+
+<p align="center">
+  <a href="https://github.com/MinatoAka/v-panda/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/MinatoAka/v-panda/ci.yml?branch=main"></a>
+  <img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue.svg">
+  <img alt="Version: 0.1.1" src="https://img.shields.io/badge/Version-0.1.1-blueviolet">
+  <img alt="Engine: Lightpanda via CDP" src="https://img.shields.io/badge/Engine-Lightpanda%20via%20CDP-lightgrey">
+</p>
+
+A client-side CDP intervention pipeline routes every call to the best
+operation for the active backend (native CDP or `evaluate` fallback) and
+normalizes the result. The browser engine is **Lightpanda, an external
+AGPL-3.0 process**; this repository is only its MIT-licensed V client
+wrapper — not an engine fork, and not affiliated with Lightpanda.
 
 ## Quick start
 
