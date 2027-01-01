@@ -157,6 +157,17 @@ fn test_route_selection_per_backend() {
 	assert route_for(ch, 'halusinasi') == .unsupported
 }
 
+fn test_apply_probe_updates_copy_only() {
+	lp := lightpanda_capability()
+	up := apply_probe(lp, 'Input', true)
+	assert up.supports('Input')
+	assert !lp.supports('Input') // aslinya tidak berubah
+	down := apply_probe(chromium_capability(), 'Input', false)
+	assert !down.supports('Input')
+	assert down.backend == .chromium
+	assert down.screenshot
+}
+
 fn test_resolve_binary_priority() {
 	assert resolve_binary('/env/lightpanda', '/path/lightpanda', '/home/x') == '/env/lightpanda'
 	assert resolve_binary('', '/path/lightpanda', '/home/x') == '/path/lightpanda'

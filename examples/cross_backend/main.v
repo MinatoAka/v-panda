@@ -1,0 +1,48 @@
+import vpanda
+
+fn run() ! {
+	backend := vpanda.backend_from_env()
+	mut browser := vpanda.launch_with(vpanda.LaunchOptions{
+		backend: backend
+	})!
+	defer {
+		browser.close() or { eprintln('close gagal: ${err}') }
+	}
+	name := if backend == .chromium { 'chromium' } else { 'lightpanda' }
+
+	mut page := browser.new_page()!
+	page.goto('https://example.com')!
+	// Catatan: example.com saat ini tidak memiliki <h1> (terverifikasi
+	// dari daftar tag DOM Lightpanda) — penanda yang stabil adalah <p>.
+	page.wait_for_selector('p')!
+
+	title := page.evaluate_string('document.title')!
+	println('TITLE: ${title}')
+	if title != 'Example Domain' {
+		return error('title tidak sama di backend ${name}: ${title}')
+	}
+	html := page.content()!
+	if !html.contains('<title>Example Domain</title>') {
+		return error('content() tidak berisi title Example Domain di backend ${name}')
+	}
+	text := page.text()!
+	println('TEXT_LEN: ${text.len}')
+	println('TEXT_HEAD: ${text[..160]}')
+	if text.len < 200 || !text.contains('domain') {
+		return error('text() tidak berisi domain di backend ${name}')
+	}
+	p := page.query_selector('p')!
+	println('P_HTML: ${p}')
+	if p == '' {
+		return error('query_selector p kosong di backend ${name}')
+	}
+	println('NOTES: ${browser.notes}')
+	println('CROSS_OK backend=${name}')
+}
+
+fn main() {
+	run() or {
+		eprintln('CROSS_FAIL: ${err}')
+		exit(1)
+	}
+}

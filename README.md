@@ -14,7 +14,7 @@ Termux/ARM — on-demand spawn, deterministic `close()`, text-first,
 explicit timeouts, no extra runtime. Desktop/server Linux (with an
 optional Chromium backend) is secondary.
 
-## Status: M3 (input, verified on a local form)
+## Status: M4 (complete planned scope; cross-backend exercised in CI)
 
 Implemented and verified by execution:
 
@@ -50,6 +50,21 @@ Implemented and verified by execution:
   self-contained form: typing `panda` reads back from the DOM
   (`FIELD_VALUE: panda`) and the submit handler's `submitted:panda`
   reads back after the click (`FORM_OK`, 471 ms for that run, exit 0).
+- **M4 — second backend, probing, screenshot, install-free start**:
+  optional Chromium backend (discovery via launch option,
+  `VPANDA_CHROMIUM`, or PATH; page target from `/json/list`); runtime
+  capability probing at `new_page` (enable outcomes update the effective
+  capability and are recorded in `Browser.notes` — on Lightpanda,
+  `Input.enable` correctly probes as not found); best-effort
+  `screenshot(path)` (real PNG verified on Lightpanda: 58437 bytes with
+  correct PNG magic on example.com — still not pixel-accurate there);
+  and a pinned Lightpanda download fallback (release 1.0.11,
+  SHA-256-verified cache under `~/.cache/vpanda` — verified locally with
+  a forced download whose cached binary independently matched the pinned
+  digest), so a fresh machine needs no manual Lightpanda install.
+  `examples/cross_backend` runs the same assertions on either backend
+  via `VPANDA_BACKEND`; CI executes it live on both Lightpanda and
+  Chromium.
 
 Verified on the development device (Termux/arm64, local Lightpanda
 binary): `examples/m1_smoke` navigates to `https://example.com`, reads
@@ -60,11 +75,11 @@ one measurement on this phone for one small page, not a benchmark claim;
 RAM has not been measured yet, so no RAM/lightweight number is stated
 anywhere in this project until one is measured on-device.
 
-Not yet implemented (later milestones, in order): best-effort screenshot,
-runtime capability probing, cross-backend normalization against Chromium
-in CI, and the `v0.1.0` tag (M4). The capability table shipped today is
-the blueprint's initial declaration — M1/M4 probing replaces it with
-observed facts.
+Not yet implemented (future work beyond the planned milestones):
+multi-page sessions (one tracked page per `Browser` today), a general
+keyboard/mouse API beyond `click`/`type_text`, and an `ElementHandle`
+type. Capability tables are the blueprint's initial declaration,
+corrected at runtime by probing.
 
 ## Honest limitations
 
@@ -97,8 +112,9 @@ first := page.query_selector('.quote .text')!
 body := page.text()!
 page.type_text('#name', 'panda')!  // M3: Input domain if supported, else evaluate setter
 page.click('#go')!
+page.screenshot('/tmp/shot.png')!  // M4: best-effort PNG (Chromium = pixel-accurate)
 browser.close()!
-// target (M4): page.screenshot('shot.png')!
+// Chromium backend (where available): launch_with(LaunchOptions{backend: .chromium})
 ```
 
 ## Tests and smoke example
@@ -108,6 +124,7 @@ v test ./vpanda
 v -o /tmp/m1_smoke examples/m1_smoke && /tmp/m1_smoke       # against local lightpanda
 v -o /tmp/scraping examples/scraping && /tmp/scraping       # live-site scraping demo
 v -o /tmp/form_submit examples/form_submit && /tmp/form_submit  # local form: fill + submit
+VPANDA_BACKEND=chromium /tmp/cross_backend                      # same assertions on Chromium (CI)
 ```
 
 On proot/Termux machines whose locally built V has no bundled `libgc.a`,

@@ -1,10 +1,11 @@
 module vpanda
 
-// Browser (M1): spawn Lightpanda on-demand, hubungkan WS browser-level,
-// buat target flatten, dan matikan proses secara deterministik di close().
-// Pola spawn/poll/target mengikuti jalur CDP builder yang sudah terbukti
-// terhadap binary yang sama (serve --host/--port/--log-level error,
-// /json/version, teletry dimatikan).
+// Browser: spawn engine on-demand (Lightpanda default, Chromium opsional),
+// hubungkan WS, buat halaman, matikan proses deterministik di close().
+// Pola mengikuti jalur CDP builder yang terbukti: Lightpanda via
+// /json/version + Target.createTarget/attach flatten (telemetri mati);
+// Chromium via /json/list halaman langsung. Capability efektif diperbarui
+// dari probe enable runtime, bukan asumsi versi.
 
 import json2
 import net
@@ -14,19 +15,28 @@ import time
 
 pub struct LaunchOptions {
 pub:
-	binary           string
-	port             int
-	timeout_ms       int = 30000
+	backend           BackendKind = .lightpanda
+	binary            string
+	port              int
+	timeout_ms        int = 30000
 	launch_timeout_ms int = 10000
+	// auto_download: bila binary Lightpanda lokal tak ditemukan, unduh
+	// rilis terpin (checksum diverifikasi) ke cache_dir. force_download
+	// memaksa jalur unduhan meski binary lokal ada (uji/refresh versi).
+	auto_download bool = true
+	force_download bool
+	cache_dir       string // '' → ~/.cache/vpanda
 }
 
 pub struct Browser {
 pub mut:
+	backend     BackendKind
 	transport   &WsTransport
 	pipeline    Pipeline
 	process     &os.Process
 	binary      string
 	port        int
+	profile_dir string // direktori profil Chromium sementara ('' untuk Lightpanda)
 	target_id   string // target terakhir dari new_page (cakupan M1: satu halaman)
 	next_id     int
 	call_timeout_ms int = 30000
@@ -76,10 +86,28 @@ pub fn launch() !&Browser {
 }
 
 pub fn launch_with(opts LaunchOptions) !&Browser {
+	if opts.backend == .chromium {
+		return launch_chromium(opts)
+	}
+	force_download := opts.force_download || os.getenv('VPANDA_FORCE_DOWNLOAD') == '1'
 	mut binary := opts.binary
-	if binary == '' {
+	if binary == '' && !force_download {
 		found := os.find_abs_path_of_executable('lightpanda') or { '' }
-		binary = resolve_binary(os.getenv('VPANDA_BINARY'), found, os.home_dir())
+		resolved := resolve_binary(os.getenv('VPANDA_BINARY'), found, os.home_dir())
+		if os.exists(resolved) {
+			binary = resolved
+		}
+	}
+	if binary == '' {
+		if opts.auto_download || force_download {
+			mut cache_root := opts.cache_dir
+			if cache_root == '' {
+				cache_root = '${os.home_dir()}/.cache/vpanda'
+			}
+			binary = ensure_lightpanda_binary(cache_root)!
+		} else {
+			return error('binary lightpanda tidak ditemukan (set VPANDA_BINARY, PATH, atau ~/.local/bin/lightpanda; auto_download nonaktif)')
+		}
 	}
 	if !os.exists(binary) {
 		return error('binary lightpanda tidak ditemukan: ${binary} (set VPANDA_BINARY, PATH, atau ~/.local/bin/lightpanda)')
@@ -129,6 +157,7 @@ pub fn launch_with(opts LaunchOptions) !&Browser {
 	}
 
 	return &Browser{
+		backend:         .lightpanda
 		transport:       transport
 		pipeline:        Pipeline{
 			capability:   lightpanda_capability()
@@ -137,6 +166,126 @@ pub fn launch_with(opts LaunchOptions) !&Browser {
 		process:         proc
 		binary:          binary
 		port:            port
+		call_timeout_ms: opts.timeout_ms
+	}
+}
+
+struct PageTarget {
+pub:
+	ws_url string
+	id     string
+}
+
+fn parse_page_target(body string) PageTarget {
+	decoded := json2.decode[json2.Any](body, json2.DecoderOptions{}) or { return PageTarget{} }
+	if decoded is []json2.Any {
+		for item in decoded {
+			if item is map[string]json2.Any {
+				m := item.clone()
+				if str_of(any_at(m, 'type')) == 'page' {
+					ws := str_of(any_at(m, 'webSocketDebuggerUrl'))
+					if ws != '' && ws != 'null' {
+						return PageTarget{
+							ws_url: ws
+							id:     str_of(any_at(m, 'id'))
+						}
+					}
+				}
+			}
+		}
+	}
+	return PageTarget{}
+}
+
+fn resolve_chromium_binary(explicit string) string {
+	if explicit != '' {
+		return explicit
+	}
+	env := os.getenv('VPANDA_CHROMIUM')
+	if env != '' {
+		return env
+	}
+	for name in ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'] {
+		found := os.find_abs_path_of_executable(name) or { '' }
+		if found != '' {
+			return found
+		}
+	}
+	return ''
+}
+
+// launch_chromium men-spawn Chromium headless dan menghubungkan langsung
+// ke target halaman dari /json/list (berbeda dengan Lightpanda yang
+// selalu browser-level + createTarget). Argumen mengikuti pola builder
+// yang terbukti terhadap Chrome headless.
+fn launch_chromium(opts LaunchOptions) !&Browser {
+	binary := resolve_chromium_binary(opts.binary)
+	if binary == '' || !os.exists(binary) {
+		return error('binary chromium tidak ditemukan (set LaunchOptions.binary, env VPANDA_CHROMIUM, atau pasang google-chrome/chromium di PATH)')
+	}
+	mut port := opts.port
+	if port == 0 {
+		port = free_port()!
+	}
+	profile := '${os.temp_dir()}/vpanda-chrome-${port}'
+	os.mkdir_all(profile)!
+
+	mut proc := os.new_process(binary)
+	proc.set_args([
+		'--headless',
+		'--disable-gpu',
+		'--no-sandbox',
+		'--hide-scrollbars',
+		'--remote-debugging-port=${port}',
+		'--remote-debugging-address=127.0.0.1',
+		'--user-data-dir=${profile}',
+		'about:blank',
+	])
+	proc.set_environment({
+		'PATH': os.getenv('PATH')
+		'HOME': os.home_dir()
+	})
+	proc.run()
+
+	mut target := PageTarget{}
+	deadline := time.now().unix_milli() + i64(opts.launch_timeout_ms)
+	for time.now().unix_milli() < deadline {
+		if !proc.is_alive() {
+			os.rmdir_all(profile) or {}
+			return error('proses chromium (${binary}) keluar sebelum endpoint CDP siap')
+		}
+		if r := http.get('http://127.0.0.1:${port}/json/list') {
+			target = parse_page_target(r.body)
+			if target.ws_url != '' {
+				break
+			}
+		}
+		time.sleep(200 * time.millisecond)
+	}
+	if target.ws_url == '' {
+		kill_process(mut proc) or {}
+		os.rmdir_all(profile) or {}
+		return error('endpoint debugging http://127.0.0.1:${port}/json/list tidak merespons dalam ${opts.launch_timeout_ms}ms')
+	}
+
+	mut transport := new_ws_transport(target.ws_url) or {
+		kill_process(mut proc) or {}
+		os.rmdir_all(profile) or {}
+		return error('koneksi WebSocket CDP chromium gagal: ${err}')
+	}
+
+	return &Browser{
+		backend:         .chromium
+		transport:       transport
+		pipeline:        Pipeline{
+			capability:   chromium_capability()
+			backend_name: 'chromium'
+		}
+		process:         proc
+		binary:          binary
+		port:            port
+		profile_dir:     profile
+		target_id:       target.id
 		call_timeout_ms: opts.timeout_ms
 	}
 }
@@ -181,33 +330,62 @@ pub fn (mut b Browser) call_cdp(facade_method string, method string, params json
 	return error('timeout menunggu respons CDP ${method} setelah ${timeout_ms}ms di backend ${b.pipeline.backend_name}')
 }
 
-// new_page membuat target baru dan attach flatten; Page.enable wajib,
-// Runtime.enable best-effort (kegagalannya dicatat di notes Browser).
+// call_raw mengirim panggilan CDP tanpa pemeriksaan rute capability —
+// untuk probe domain (fasad 'target' selalu native sehingga prepare
+// lolos; konteks error menyebutnya apa adanya).
+pub fn (mut b Browser) call_raw(method string, params json2.Any, session_id string, timeout_ms int) !Frame {
+	return b.call_cdp('target', method, params, session_id, timeout_ms)
+}
+
+// probe_domains memperbarui capability efektif dari enable runtime
+// terhadap binary yang sedang berjalan; hasilnya dicatat di notes.
+fn (mut b Browser) probe_domains(session_id string) {
+	for domain in ['Runtime', 'DOM', 'Input', 'Network'] {
+		mut ok := false
+		mut detail := ''
+		if f := b.call_raw('${domain}.enable', json2.null, session_id, 2000) {
+			assert f.is_response()
+			ok = true
+		} else {
+			detail = err.msg()
+		}
+		b.pipeline.capability = apply_probe(b.pipeline.capability, domain, ok)
+		if ok {
+			b.notes << 'probe ${domain}.enable: ok'
+		} else {
+			b.notes << 'probe ${domain}.enable: gagal (${detail})'
+		}
+	}
+}
+
+// new_page: Lightpanda lewat createTarget+attach flatten; Chromium
+// langsung memakai target halaman dari /json/list (session ''). Page.enable
+// wajib; domain lain di-probe runtime dan capability efektif diperbarui.
 pub fn (mut b Browser) new_page() !&Page {
 	timeout := b.call_timeout_ms
-	created := b.call_cdp('target', 'Target.createTarget', json2.Any(map[string]json2.Any{
-		'url': 'about:blank',
-	}), '', timeout)!
-	target_id := result_str(created, 'targetId')
-	if target_id == '' || target_id == 'null' {
-		return error('Target.createTarget tidak mengembalikan targetId')
+	mut session_id := ''
+	if b.backend != .chromium {
+		created := b.call_cdp('target', 'Target.createTarget', json2.Any(map[string]json2.Any{
+			'url': 'about:blank',
+		}), '', timeout)!
+		target_id := result_str(created, 'targetId')
+		if target_id == '' || target_id == 'null' {
+			return error('Target.createTarget tidak mengembalikan targetId')
+		}
+		attached := b.call_cdp('target', 'Target.attachToTarget', json2.Any(map[string]json2.Any{
+			'targetId': target_id
+			'flatten':  true,
+		}), '', timeout)!
+		session_id = result_str(attached, 'sessionId')
+		if session_id == '' || session_id == 'null' {
+			return error('Target.attachToTarget tidak mengembalikan sessionId')
+		}
+		b.target_id = target_id
 	}
-	attached := b.call_cdp('target', 'Target.attachToTarget', json2.Any(map[string]json2.Any{
-		'targetId': target_id
-		'flatten':  true,
-	}), '', timeout)!
-	session_id := result_str(attached, 'sessionId')
-	if session_id == '' || session_id == 'null' {
-		return error('Target.attachToTarget tidak mengembalikan sessionId')
-	}
-	b.target_id = target_id
 
 	b.call_cdp('page', 'Page.enable', json2.null, session_id, timeout)!
-	if f := b.call_cdp('evaluate', 'Runtime.enable', json2.null, session_id, timeout) {
-		assert f.is_response()
-	} else {
-		b.notes << 'Runtime.enable gagal: ${err}'
-	}
+	b.pipeline.capability = apply_probe(b.pipeline.capability, 'Page', true)
+	b.probe_domains(session_id)
 
 	return &Page{
 		browser:    b
@@ -219,7 +397,7 @@ pub fn (mut b Browser) new_page() !&Page {
 // meski langkah sebelumnya gagal; error pertama dilaporkan di akhir.
 pub fn (mut b Browser) close() ! {
 	mut first_err := ''
-	if b.target_id != '' {
+	if b.backend != .chromium && b.target_id != '' {
 		if f := b.call_cdp('target', 'Target.closeTarget', json2.Any(map[string]json2.Any{
 			'targetId': b.target_id,
 		}), '', 2000) {
@@ -237,6 +415,9 @@ pub fn (mut b Browser) close() ! {
 				first_err = err.msg()
 			}
 		}
+	}
+	if b.profile_dir != '' {
+		os.rmdir_all(b.profile_dir) or {}
 	}
 	if first_err != '' {
 		return error(first_err)

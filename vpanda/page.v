@@ -5,7 +5,9 @@ module vpanda
 // document.readyState seperti pola builder), content() dan evaluate_string
 // lewat Runtime.evaluate — jalur evaluate-first yang portabel antar-backend.
 
+import encoding.base64
 import json2
+import os
 import time
 
 pub struct Page {
@@ -280,6 +282,25 @@ pub fn (mut p Page) type_text(selector string, text string) ! {
 	if ok != 'true' {
 		return error('type gagal terverifikasi dari DOM untuk: ${selector}')
 	}
+}
+
+// screenshot meminta tangkapan PNG halaman dan menulisnya ke path;
+// mengembalikan jumlah byte. Best-effort: backend yang menolak
+// Page.captureScreenshot menghasilkan error jelas berkonteks backend —
+// di Lightpanda hasilnya bukan render pixel-accurate (engine tidak
+// me-paint), di Chromium tangkapan layarnya nyata.
+pub fn (mut p Page) screenshot(path string) !int {
+	mut b := p.browser
+	frame := b.call_cdp('screenshot', 'Page.captureScreenshot', json2.Any(map[string]json2.Any{
+		'format': 'png',
+	}), p.session_id, b.call_timeout_ms)!
+	data_b64 := result_str(frame, 'data')
+	if data_b64 == '' || data_b64 == 'null' {
+		return error('screenshot: backend ${b.pipeline.backend_name} tidak mengembalikan data')
+	}
+	bytes := base64.decode(data_b64)
+	os.write_bytes(path, bytes)!
+	return bytes.len
 }
 
 // wait_for_selector menunggu elemen muncul: polling evaluate `querySelector`

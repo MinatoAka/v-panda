@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      LP_VERSION: '1.0.11'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install deps
+        run: sudo apt-get update && sudo apt-get install -y clang make libgc-dev tcc git
+
+      - name: Build V from source
+        run: |
+          git clone --depth=1 https://github.com/vlang/v "$RUNNER_TEMP/v-src"
+          make -C "$RUNNER_TEMP/v-src"
+          echo "$RUNNER_TEMP/v-src" >> "$GITHUB_PATH"
+
+      - name: Unit tests
+        run: v -cc clang -d use_bundled_libgc test ./vpanda
+
+      - name: Build examples
+        run: |
+          v -cc clang -d use_bundled_libgc -o /tmp/m1_smoke examples/m1_smoke
+          v -cc clang -d use_bundled_libgc -o /tmp/scraping examples/scraping
+          v -cc clang -d use_bundled_libgc -o /tmp/form_submit examples/form_submit
+          v -cc clang -d use_bundled_libgc -o /tmp/cross_backend examples/cross_backend
+          v -cc clang -d use_bundled_libgc -o /tmp/screenshot examples/screenshot
+
+      - name: Install pinned Lightpanda
+        run: |
+          curl -L -o /tmp/lightpanda "https://github.com/lightpanda-io/browser/releases/download/${LP_VERSION}/lightpanda-x86_64-linux"
+          chmod +x /tmp/lightpanda
+          sudo install -m 0755 /tmp/lightpanda /usr/local/bin/lightpanda
+          lightpanda version
+
+      - name: Smoke + scraping + form (Lightpanda)
+        run: |
+          /tmp/m1_smoke | tee /tmp/m1.log; grep -q M1_SMOKE_OK /tmp/m1.log
+          /tmp/scraping | tee /tmp/scraping.log; grep -q SCRAPING_OK /tmp/scraping.log
+          /tmp/form_submit | tee /tmp/form.log; grep -q FORM_OK /tmp/form.log
+
+      - name: Cross-backend example (Lightpanda)
+        run: |
+          VPANDA_BACKEND=lightpanda /tmp/cross_backend | tee /tmp/cross-lp.log; grep -q 'CROSS_OK backend=lightpanda' /tmp/cross-lp.log
+
+      - name: Screenshot example (Lightpanda)
+        run: |
+          VPANDA_SCREENSHOT_PATH=/tmp/shot-lp.png /tmp/screenshot | tee /tmp/shot-lp.log; grep -q 'SCREENSHOT_OK backend=lightpanda' /tmp/shot-lp.log
+
+      - name: Install Chrome
+        run: |
+          curl -L -o /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+          sudo apt-get install -y /tmp/chrome.deb
+          google-chrome --version
+
+      - name: Cross-backend example (Chromium)
+        run: |
+          VPANDA_BACKEND=chromium /tmp/cross_backend | tee /tmp/cross-ch.log; grep -q 'CROSS_OK backend=chromium' /tmp/cross-ch.log
+
+      - name: Screenshot example (Chromium)
+        run: |
+          VPANDA_SCREENSHOT_PATH=/tmp/shot-ch.png /tmp/screenshot | tee /tmp/shot-ch.log; grep -q 'SCREENSHOT_OK backend=chromium' /tmp/shot-ch.log

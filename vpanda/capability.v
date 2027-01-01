@@ -25,6 +25,19 @@ pub fn (c Capability) supports(domain string) bool {
 	return c.domains[domain]
 }
 
+// apply_probe memperbarui satu domain capability dari hasil probe runtime
+// (enable berhasil/gagal pada binary yang sedang berjalan), capability
+// asalnya — termasuk tabel deklarasi awal — tidak diubah.
+pub fn apply_probe(cap Capability, domain string, ok bool) Capability {
+	mut domains := cap.domains.clone()
+	domains[domain] = ok
+	return Capability{
+		backend:    cap.backend
+		domains:    domains
+		screenshot: cap.screenshot
+	}
+}
+
 // lightpanda_capability adalah deklarasi awal blueprint: Page/Runtime
 // inti tersedia; DOM parsial dan Input tidak tersedia sehingga metode
 // terkait jatuh ke evaluate; screenshot best-effort dari layout aproksimasi.
