@@ -1,6 +1,20 @@
 # Changelog
 
-## 0.1.0 — 2027-01-01
+All notable changes to v-panda are recorded here. Versions follow the
+blueprint milestones. Status: a young project on top of pre-1.0 V —
+since 1.0.0 the Stable API is frozen by semantic versioning; Low-level
+API may change at any time. The API reference in `docs/api.md` is
+generated from source doc comments (`v run docs/generate_docs.v`) and
+CI fails when it drifts.
+
+## [Unreleased]
+
+- Documentation system: generated `docs/api.md` with mandatory
+  Stable/Low-level classification of every public declaration
+  (`docs/generate_docs.v`, verified in sync by CI), this structured
+  changelog, and a pull-request template. README condensed.
+
+## [0.1.0] - 2027-01-01
 
 First complete release. The browser engine is Lightpanda (external
 AGPL-3.0 process via CDP); this repository is its V client wrapper (MIT),

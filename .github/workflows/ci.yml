@@ -25,6 +25,11 @@ jobs:
       - name: Unit tests
         run: v -cc clang -d use_bundled_libgc test ./vpanda
 
+      - name: Check generated API docs are in sync
+        run: |
+          v -cc clang -d use_bundled_libgc run docs/generate_docs.v
+          git diff --exit-code -- docs/api.md
+
       - name: Build examples
         run: |
           v -cc clang -d use_bundled_libgc -o /tmp/m1_smoke examples/m1_smoke
