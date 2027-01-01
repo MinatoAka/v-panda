@@ -6,7 +6,11 @@ runs:
   steps:
     - shell: bash
       run: |
-        curl -L https://github.com/vlang/v/releases/download/0.5.3/v_linux.zip -o /tmp/v.zip
+        case "$(uname -m)" in
+          aarch64|arm64) ZIP=v_linux_arm64.zip ;;
+          *) ZIP=v_linux.zip ;;
+        esac
+        curl -L "https://github.com/vlang/v/releases/download/0.5.3/$ZIP" -o /tmp/v.zip
         sudo unzip -q /tmp/v.zip -d /tmp
         echo "/tmp/v" >> "$GITHUB_PATH"
         /tmp/v/v version
