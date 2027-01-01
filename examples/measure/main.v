@@ -50,7 +50,7 @@ fn run() ! {
 	println('RSS_AFTER_GOTO_KB: ${rss_after}')
 	println('PROC_GONE_AFTER_CLOSE: ${proc_gone}')
 	if close_err != '' {
-		return error('close gagal: ${close_err}')
+		return error('close failed: ${close_err}')
 	}
 	println('MEASURE_OK backend=${name}')
 }

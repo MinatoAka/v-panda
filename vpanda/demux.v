@@ -1,9 +1,9 @@
 module vpanda
 
-// Demux adalah antrean frame masuk hasil klasifikasi (lihat classify_frame):
-// respons diambil berdasarkan id panggilan, event berdasarkan
-// (sessionId, method). Frame yang belum cocok tinggal di antrean — urutan
-// datang tidak diasumsikan, karena event sesi lain boleh menyela respons.
+// Demux is the queue of classified incoming frames (see classify_frame):
+// responses are taken by call id, events by (sessionId, method). Frames
+// that do not match yet stay queued — arrival order is never assumed,
+// because another session's events may interleave with a response.
 
 pub struct Demux {
 pub mut:
@@ -14,13 +14,13 @@ pub fn (d Demux) len() int {
 	return d.pending.len
 }
 
-// feed mem-parsing satu teks frame dan memasukkannya ke antrean. Teks yang
-// bukan frame CDP valid menghasilkan error dan tidak mengotori antrean.
+// feed parses one frame text and queues it. Text that is not a valid
+// CDP frame is an error and does not pollute the queue.
 pub fn (mut d Demux) feed(text string) ! {
 	d.pending << classify_frame(text)!
 }
 
-// take_response mengambil (dan menghapus) respons ber-id tersebut.
+// take_response takes (and removes) the response with that id.
 pub fn (mut d Demux) take_response(id int) !Frame {
 	for i, f in d.pending {
 		if f.is_response() && f.response_id() == id {
@@ -28,10 +28,10 @@ pub fn (mut d Demux) take_response(id int) !Frame {
 			return f
 		}
 	}
-	return error('respons CDP id ${id} belum tiba (pending: ${d.pending.len} frame)')
+	return error('CDP response id ${id} has not arrived (pending: ${d.pending.len} frames)')
 }
 
-// take_event mengambil (dan menghapus) event method pada sesi tersebut.
+// take_event takes (and removes) the event with that method on that session.
 pub fn (mut d Demux) take_event(session_id string, method string) !Frame {
 	for i, f in d.pending {
 		if !f.is_response() && f.session_id() == session_id && f.event_method() == method {
@@ -39,5 +39,5 @@ pub fn (mut d Demux) take_event(session_id string, method string) !Frame {
 			return f
 		}
 	}
-	return error('event CDP ${method} sesi ${session_id} belum tiba (pending: ${d.pending.len} frame)')
+	return error('CDP event ${method} for session ${session_id} has not arrived (pending: ${d.pending.len} frames)')
 }

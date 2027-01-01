@@ -3,7 +3,7 @@ import vpanda
 fn run() ! {
 	mut browser := vpanda.launch()!
 	defer {
-		browser.close() or { eprintln('close gagal: ${err}') }
+		browser.close() or { eprintln('close failed: ${err}') }
 	}
 	mut page := browser.new_page()!
 	page.goto('https://quotes.toscrape.com')!
@@ -12,7 +12,7 @@ fn run() ! {
 	quotes := page.query_selector_all('.quote')!
 	println('QUOTE_COUNT: ${quotes.len}')
 	if quotes.len == 0 {
-		return error('tidak ada elemen .quote di halaman')
+		return error('no .quote elements on the page')
 	}
 
 	first := page.query_selector('.quote .text')!

@@ -16,9 +16,9 @@ fn test_process_network_events_tracks_inflight_and_log() {
 		inflight:    {}
 		net_pending: {}
 	}
-	// Satu batch penuh (will → response → finished) diproses sekaligus:
-	// urutan maju wajib — loadingFinished tak boleh diproses sebelum
-	// requestWillBeSent pasangannya.
+	// One full batch (will → response → finished) processed at once:
+	// forward order is mandatory — loadingFinished must not be
+	// processed before its requestWillBeSent pair.
 	feed_ok(mut b, '{"method":"Network.requestWillBeSent","sessionId":"S1","params":{"requestId":"r1","request":{"url":"https://example.com/","method":"GET"}}}')
 	feed_ok(mut b, '{"method":"Network.responseReceived","sessionId":"S1","params":{"requestId":"r1","type":"Document","response":{"url":"https://example.com/","status":200,"mimeType":"text/html"}}}')
 	feed_ok(mut b, '{"method":"Network.loadingFinished","sessionId":"S1","params":{"requestId":"r1"}}')

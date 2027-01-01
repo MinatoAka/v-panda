@@ -1,7 +1,7 @@
 module vpanda
 
 fn test_sha256_hex_known_vector() {
-	// sha256("abc") adalah vektor uji standar FIPS 180-4.
+	// sha256("abc") is the standard FIPS 180-4 test vector.
 	assert sha256_hex('abc'.bytes()) == 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
 	assert sha256_hex(''.bytes()) == 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
 }

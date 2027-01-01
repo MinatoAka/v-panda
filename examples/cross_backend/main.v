@@ -6,30 +6,30 @@ fn run() ! {
 		backend: backend
 	})!
 	defer {
-		browser.close() or { eprintln('close gagal: ${err}') }
+		browser.close() or { eprintln('close failed: ${err}') }
 	}
 	name := if backend == .chromium { 'chromium' } else { 'lightpanda' }
 
 	mut page := browser.new_page()!
 	page.goto('https://example.com')!
-	// Catatan: example.com saat ini tidak memiliki <h1> (terverifikasi
-	// dari daftar tag DOM Lightpanda) — penanda yang stabil adalah <p>.
+	// Note: example.com currently has no <h1> (verified from
+	// Lightpanda's DOM tag list) — the stable marker is <p>.
 	page.wait_for_selector('p')!
 
 	title := page.evaluate_string('document.title')!
 	println('TITLE: ${title}')
 	if title != 'Example Domain' {
-		return error('title tidak sama di backend ${name}: ${title}')
+		return error('title mismatch on backend ${name}: ${title}')
 	}
 	html := page.content()!
 	if !html.contains('<title>Example Domain</title>') {
-		return error('content() tidak berisi title Example Domain di backend ${name}')
+		return error('content() does not contain the Example Domain title on backend ${name}')
 	}
 	text := page.text()!
 	println('TEXT_LEN: ${text.len}')
 	println('TEXT_HEAD: ${text[..160]}')
 	if text.len < 200 || !text.contains('domain') {
-		return error('text() tidak berisi domain di backend ${name}')
+		return error('text() does not contain domain on backend ${name}')
 	}
 	p := page.query_selector('p')!
 	println('P_HTML: ${p}')

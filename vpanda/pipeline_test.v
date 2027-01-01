@@ -89,7 +89,7 @@ fn test_pipeline_recv_hook_normalizes_event() {
 
 fn test_pipeline_error_has_backend_and_route_context() {
 	mut t := MockTransport{
-		incoming: ['{"id": 13, "error": {"code": -1, "message": "boom dari engine"}}']
+		incoming: ['{"id": 13, "error": {"code": -1, "message": "engine boom"}}']
 	}
 	p := Pipeline{
 		capability:   lightpanda_capability()
@@ -107,7 +107,7 @@ fn test_pipeline_error_has_backend_and_route_context() {
 		assert msg.contains('Runtime.evaluate')
 		assert msg.contains('lightpanda')
 		assert msg.contains('click')
-		assert msg.contains('boom dari engine')
+		assert msg.contains('engine boom')
 	}
 	assert got_err
 }
@@ -129,7 +129,7 @@ fn test_pipeline_unsupported_route_sends_nothing() {
 		assert false // tak tercapai: rute unsupported
 	} else {
 		got_err = true
-		assert err.msg().contains('tidak didukung')
+		assert err.msg().contains('not supported')
 	}
 	assert got_err
 	assert t.sent.len == 0
@@ -149,23 +149,23 @@ fn test_route_selection_per_backend() {
 	assert route_for(ch, 'keyboard') == .native
 	assert route_for(lp, 'mouse') == .unsupported
 	assert route_for(ch, 'mouse') == .native
-	// input: native hanya bila domain Input ada, selain itu evaluate
+	// input: native only when the Input domain exists, else evaluate
 	assert route_for(lp, 'click') == .evaluate
 	assert route_for(ch, 'click') == .native
 	assert route_for(lp, 'type') == .evaluate
 	assert route_for(ch, 'type') == .native
-	// navigasi native Page; screenshot best-effort native
+	// navigation is native Page; screenshot best-effort native
 	assert route_for(lp, 'goto') == .native
 	assert route_for(lp, 'screenshot') == .native
-	// tak dikenal selalu unsupported — tidak pernah pura-pura berhasil
-	assert route_for(ch, 'halusinasi') == .unsupported
+	// unknown methods are always unsupported — never a fake success
+	assert route_for(ch, 'no_such_method') == .unsupported
 }
 
 fn test_apply_probe_updates_copy_only() {
 	lp := lightpanda_capability()
 	up := apply_probe(lp, 'Input', true)
 	assert up.supports('Input')
-	assert !lp.supports('Input') // aslinya tidak berubah
+	assert !lp.supports('Input') // the original is unchanged
 	down := apply_probe(chromium_capability(), 'Input', false)
 	assert !down.supports('Input')
 	assert down.backend == .chromium

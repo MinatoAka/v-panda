@@ -1,6 +1,6 @@
-// vpanda-helper: jembatan stdio JSON untuk konsumen non-V (tool agent
-// TypeScript/Python/dll). Satu request JSON per baris di stdin, satu
-// respons JSON per baris di stdout. Protokol:
+// vpanda-helper: JSON stdio bridge for non-V consumers (TypeScript/
+// Python agent tools, etc.). One JSON request per stdin line, one JSON
+// response per stdout line. Protocol:
 //
 //   {"id":1,"op":"launch","backend":"chromium"}
 //   {"id":2,"op":"new_page"}                       -> {"result":{"page":1}}
@@ -8,9 +8,9 @@
 //   {"id":4,"op":"evaluate_any","page":1,"expr":"document.title"}
 //   {"id":5,"op":"close"}
 //
-// Respons sukses: {"id":N,"ok":true,"result":...}
-// Respons gagal:  {"id":N,"ok":false,"error":"..."}
-// Browser dibuka sekali (op launch) dan ditutup oleh op close atau EOF.
+// Success response: {"id":N,"ok":true,"result":...}
+// Failure response: {"id":N,"ok":false,"error":"..."}
+// The browser is opened once (launch op) and closed by the close op or EOF.
 import json2
 import vpanda
 
@@ -59,7 +59,7 @@ fn any_str(v json2.Any) string {
 
 fn (mut h Helper) page_of(m map[string]json2.Any) !&vpanda.Page {
 	id := req_int(m, 'page')
-	p := h.pages[id] or { return error('page tidak dikenal: ${id}') }
+	p := h.pages[id] or { return error('unknown page: ${id}') }
 	return p
 }
 
@@ -68,7 +68,7 @@ fn (mut h Helper) handle(req map[string]json2.Any) !json2.Any {
 	match op {
 		'launch' {
 			if !isnil(h.browser) {
-				return error('browser sudah launch')
+				return error('browser already launched')
 			}
 			backend := if req_str(req, 'backend') == 'chromium' {
 				vpanda.BackendKind.chromium
@@ -85,7 +85,7 @@ fn (mut h Helper) handle(req map[string]json2.Any) !json2.Any {
 		'new_page' {
 			mut b := h.browser
 			if isnil(b) {
-				return error('browser belum launch')
+				return error('browser not launched yet')
 			}
 			page := b.new_page()!
 			h.next_page++
@@ -104,6 +104,10 @@ fn (mut h Helper) handle(req map[string]json2.Any) !json2.Any {
 		'content' {
 			mut p := h.page_of(req)!
 			return json2.Any(p.content()!)
+		}
+		'readable_text' {
+			mut p := h.page_of(req)!
+			return json2.Any(p.readable_text()!)
 		}
 		'text' {
 			mut p := h.page_of(req)!
@@ -178,7 +182,7 @@ fn (mut h Helper) handle(req map[string]json2.Any) !json2.Any {
 		'network_log' {
 			mut b := h.browser
 			if isnil(b) {
-				return error('browser belum launch')
+				return error('browser not launched yet')
 			}
 			mut entries := []json2.Any{}
 			for e in b.network_log() {
@@ -207,7 +211,7 @@ fn (mut h Helper) handle(req map[string]json2.Any) !json2.Any {
 			return json2.null
 		}
 		else {
-			return error('op tidak dikenal: ${op}')
+			return error('unknown op: ${op}')
 		}
 	}
 }
@@ -225,13 +229,13 @@ fn respond(id int, ok bool, result json2.Any, err_msg string) {
 		m['error'] = err_msg
 	}
 	line := json2.encode(m, json2.EncoderOptions{}) + '\n'
-	// Tulis langsung ke fd 1 (tanpa buffering stdio) supaya agen
-	// interaktif menerima respons per baris tanpa menunggu flush.
+	// Write straight to fd 1 (no stdio buffering) so an interactive
+	// agent receives each response line without waiting for a flush.
 	mut sent := 0
 	for sent < line.len {
 		n := unsafe { C.write(1, line.str + sent, u64(line.len - sent)) }
 		if n <= 0 {
-			panic('gagal menulis respons helper')
+			panic('failed to write helper response')
 		}
 		sent += int(n)
 	}
@@ -264,7 +268,7 @@ fn main() {
 		line, eof := read_stdin_line()
 		if line.len > 0 {
 			decoded := json2.decode[json2.Any](line, json2.DecoderOptions{}) or {
-				respond(0, false, json2.null, 'request bukan JSON valid')
+				respond(0, false, json2.null, 'request is not valid JSON')
 				if eof {
 					break
 				}
@@ -286,7 +290,7 @@ fn main() {
 					break
 				}
 			} else {
-				respond(0, false, json2.null, 'request bukan objek JSON')
+				respond(0, false, json2.null, 'request is not a JSON object')
 			}
 		}
 		if eof {
@@ -294,6 +298,6 @@ fn main() {
 		}
 	}
 	if !isnil(h.browser) {
-		h.browser.close() or { eprintln('close gagal: ${err}') }
+		h.browser.close() or { eprintln('close failed: ${err}') }
 	}
 }

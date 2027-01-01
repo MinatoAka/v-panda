@@ -7,7 +7,7 @@ fn run() ! {
 		backend: backend
 	})!
 	defer {
-		browser.close() or { eprintln('close gagal: ${err}') }
+		browser.close() or { eprintln('close failed: ${err}') }
 	}
 	name := if backend == .chromium { 'chromium' } else { 'lightpanda' }
 

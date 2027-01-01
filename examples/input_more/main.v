@@ -21,7 +21,7 @@ fn center_of(p &vpanda.Page, selector string) !(f64, f64) {
 	js := "(()=>{const e=document.querySelector(${selector});if(!e)return null;const r=e.getBoundingClientRect();return JSON.stringify({x:r.x+r.width/2,y:r.y+r.height/2})})()"
 	raw := p.evaluate_string(js)!
 	if raw == '' || raw == 'null' {
-		return error('elemen tidak ditemukan: ${selector}')
+		return error('element not found: ${selector}')
 	}
 	decoded := json2.decode[json2.Any](raw, json2.DecoderOptions{})!
 	if decoded is map[string]json2.Any {
@@ -49,7 +49,7 @@ fn run() ! {
 		backend: backend
 	})!
 	defer {
-		browser.close() or { eprintln('close gagal: ${err}') }
+		browser.close() or { eprintln('close failed: ${err}') }
 	}
 	name := if backend == .chromium { 'chromium' } else { 'lightpanda' }
 	println('BACKEND: ${name}')
@@ -58,11 +58,11 @@ fn run() ! {
 	page.set_content(form_html)!
 	page.wait_for_selector('#name')!
 
-	// ElementHandle: ketik lewat pegangan, nilai terbaca dari DOM.
+	// ElementHandle: type through the handle, value read back from the DOM.
 	mut name_handle := page.query_handle('#name')!
 	name_handle.type_text('panda')!
 	if !poll_value(mut page, "document.querySelector('#name').value", 'panda', 3000) {
-		return error('nilai field tidak terbaca dari DOM sesudah handle.type_text')
+		return error('field value not readable from DOM after handle.type_text')
 	}
 	println('HANDLE_TYPE_OK')
 
@@ -70,19 +70,19 @@ fn run() ! {
 	go_text := go_handle.text()!
 	println('GO_TEXT: ${go_text}')
 	if !go_text.contains('Send') {
-		return error('teks elemen tombol tidak berisi Send')
+		return error('button element text does not contain Send')
 	}
 
-	// Keyboard: listener halaman merekam tombol terakhir.
+	// Keyboard: the page listener records the last key.
 	page.press_key('Tab')!
 	if !poll_value(mut page, 'window.__lastKey', 'Tab', 3000) {
-		return error('keydown Tab tidak terekam halaman')
+		return error('Tab keydown not recorded by the page')
 	}
 	println('KEY_TAB_OK')
 
-	// Mouse: Chromium mengklik pusat tombol secara native dan submit
-	// terjadi dar sana; Lightpanda menolak dengan error capability yang
-	// jelas, lalu submit dilakukan lewat handle.click().
+	// Mouse: Chromium natively clicks the button center and submits
+	// from there; Lightpanda refuses with a clear capability error,
+	// then the submit goes through handle.click().
 	cx, cy := center_of(page, '"#go"')!
 	println('GO_CENTER: ${cx},${cy}')
 	if backend == .chromium {
@@ -90,14 +90,14 @@ fn run() ! {
 	} else {
 		mut mouse_err := ''
 		page.mouse_click(cx, cy) or { mouse_err = err.msg() }
-		if !mouse_err.contains('tidak didukung') {
+		if !mouse_err.contains('not supported') {
 			return error('mouse_click di lightpanda seharusnya error capability: ${mouse_err}')
 		}
 		println('MOUSE_UNSUPPORTED_OK: ${mouse_err}')
 		go_handle.click()!
 	}
 	if !poll_value(mut page, "document.querySelector('#result').textContent", 'submitted:panda', 3000) {
-		return error('submit tidak terverifikasi dari DOM')
+		return error('submit not verified from DOM')
 	}
 	println('INPUT_MORE_OK backend=${name}')
 }

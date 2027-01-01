@@ -53,6 +53,7 @@ fn stable_titles() map[string]bool {
 		'pub fn (mut p Page) goto(url string) !':                         true
 		'pub fn (mut p Page) content() !string':                          true
 		'pub fn (mut p Page) text() !string':                             true
+		'pub fn (mut p Page) readable_text() !string':                    true
 		'pub fn (mut p Page) query_selector(selector string) !string':    true
 		'pub fn (mut p Page) query_selector_all(selector string) ![]string': true
 		'pub fn (mut p Page) set_content(html string) !':                 true

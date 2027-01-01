@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/MinatoAka/v-panda/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/MinatoAka/v-panda/ci.yml?branch=main"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue.svg"></a>
-  <a href="releases"><img alt="Version: 0.3.0" src="https://img.shields.io/badge/Version-0.3.0-blueviolet"></a>
+  <a href="releases"><img alt="Version: 0.4.0" src="https://img.shields.io/badge/Version-0.4.0-blueviolet"></a>
   <a href="https://lightpanda.io"><img alt="Engine: Lightpanda via CDP" src="https://img.shields.io/badge/Engine-Lightpanda%20via%20CDP-lightgrey"></a>
   <a href="https://saweria.co/AKaAturDompet"><img src="https://img.shields.io/badge/Support-Saweria-orange" alt="Support via Saweria"></a>
 </p>
@@ -88,7 +88,11 @@ Chromium backend (where available, pixel-accurate screenshots):
   partial; trusted `Input` events are used where supported.
 - **Deterministic lifecycle:** on-demand spawn, explicit timeouts,
   `close()` terminates target, socket, and process.
-- **Upper layer:** typed `evaluate_any`, `wait_for_function`, network
+- **Resilient sessions:** if the engine dies mid-flight (LMK kill,
+  crash), the next call relaunches it, recreates the page, reloads its
+  last URL, and retries once (`LaunchOptions.auto_recover`, default on).
+- **Upper layer:** typed `evaluate_any`, `readable_text`,
+  `wait_for_function`, network
   idle + log, multi-page sessions (Lightpanda), selector-backed
   `ElementHandle`s, keyboard (`press_key`) and trusted mouse where the
   backend supports `Input`, and a stdio JSON helper (`helper/`) for

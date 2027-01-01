@@ -1,10 +1,10 @@
 module vpanda
 
-// L0 — adapter transport WebSocket (SATU-SATUNYA file yang menyentuh
-// net.websocket stdlib; isolasi ini sengaja, karena API stdlib masih 0.x
-// dan pernah berubah bentuk callback — lihat blueprint). Thread listener
-// memompa frame teks masuk ke antrean FIFO; recv_timeout mengambilnya
-// dengan batas waktu eksplisit.
+// L0 — WebSocket transport adapter (the ONLY file touching the stdlib
+// net.websocket; this isolation is deliberate because the stdlib API is
+// still 0.x and its callback shape has changed before — see blueprint).
+// A listener thread pumps incoming text frames into a FIFO queue;
+// recv_timeout takes them with an explicit deadline.
 
 import net.websocket
 import sync
@@ -20,6 +20,13 @@ pub mut:
 	closed   bool
 }
 
+fn ws_on_close(mut c websocket.Client, code int, reason string, v voidptr) ! {
+	mut t := unsafe { &WsTransport(v) }
+	t.mutex.lock()
+	t.closed = true
+	t.mutex.unlock()
+}
+
 fn ws_on_message(mut c websocket.Client, msg &websocket.Message, v voidptr) ! {
 	mut t := unsafe { &WsTransport(v) }
 	if msg.opcode == .text_frame || msg.opcode == .binary_frame {
@@ -30,13 +37,14 @@ fn ws_on_message(mut c websocket.Client, msg &websocket.Message, v voidptr) ! {
 	}
 }
 
-// new_ws_transport menghubungkan ke endpoint CDP dan menyalakan listener.
+// new_ws_transport connects to the CDP endpoint and starts the listener.
 pub fn new_ws_transport(url string) !&WsTransport {
 	mut client := websocket.new_client(url, websocket.ClientOpt{})!
 	mut t := &WsTransport{
 		client: client
 	}
 	client.on_message_ref(ws_on_message, voidptr(t))
+	client.on_close_ref(ws_on_close, voidptr(t))
 	client.connect()!
 	t.listener = spawn fn [client] () {
 		client.listen() or {}
@@ -48,8 +56,8 @@ pub fn (mut t WsTransport) send(text string) ! {
 	t.client.write_string(text)!
 }
 
-// recv_timeout mengambil frame teks berikutnya, menunggu maksimal
-// timeout_ms. Habis waktu adalah error — bukan frame kosong karangan.
+// recv_timeout takes the next text frame, waiting at most timeout_ms.
+// Running out of time is an error — never an invented empty frame.
 pub fn (mut t WsTransport) recv_timeout(timeout_ms int) !string {
 	deadline := time.now().unix_milli() + i64(timeout_ms)
 	for {
@@ -63,10 +71,10 @@ pub fn (mut t WsTransport) recv_timeout(timeout_ms int) !string {
 		closed := t.closed
 		t.mutex.unlock()
 		if closed {
-			return error('transport WebSocket sudah ditutup')
+			return error('WebSocket transport already closed')
 		}
 		if time.now().unix_milli() >= deadline {
-			return error('timeout menunggu frame CDP setelah ${timeout_ms}ms')
+			return error('timeout waiting for a CDP frame after ${timeout_ms}ms')
 		}
 		time.sleep(5 * time.millisecond)
 	}
@@ -76,7 +84,7 @@ pub fn (mut t WsTransport) recv() !string {
 	return t.recv_timeout(30000)
 }
 
-// close_ws menutup handshake, menunggu listener selesai, lalu dispose.
+// close_ws closes the handshake, waits for the listener, then disposes.
 pub fn (mut t WsTransport) close_ws() {
 	if t.closed {
 		return

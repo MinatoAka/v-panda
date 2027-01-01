@@ -3,7 +3,7 @@ import vpanda
 fn run() ! {
 	mut browser := vpanda.launch()!
 	defer {
-		browser.close() or { eprintln('close gagal: ${err}') }
+		browser.close() or { eprintln('close failed: ${err}') }
 	}
 	mut page := browser.new_page()!
 	page.goto('https://example.com')!
@@ -12,10 +12,10 @@ fn run() ! {
 	println('TITLE: ${title}')
 	println('HTML_LEN: ${html.len}')
 	if !html.contains('<title>Example Domain</title>') {
-		return error('content() tidak berisi <title>Example Domain</title>')
+		return error('content() does not contain <title>Example Domain</title>')
 	}
 	if title != 'Example Domain' {
-		return error('document.title tidak sama dengan Example Domain: ${title}')
+		return error('document.title is not Example Domain: ${title}')
 	}
 	println('M1_SMOKE_OK')
 }

@@ -3,8 +3,8 @@ import vpanda
 fn run() ! {
 	backend := vpanda.backend_from_env()
 	if backend == .chromium {
-		// Koneksi Chromium bersifat page-scoped; multi-page adalah
-		// kemampuan backend Lightpanda (target flatten) saat ini.
+		// The Chromium connection is page-scoped; multi-page is a
+		// Lightpanda-backend capability (flatten targets) for now.
 		println('MULTIPAGE_SKIPPED backend=chromium')
 		return
 	}
@@ -13,7 +13,7 @@ fn run() ! {
 		backend: backend
 	})!
 	defer {
-		browser.close() or { eprintln('close gagal: ${err}') }
+		browser.close() or { eprintln('close failed: ${err}') }
 	}
 
 	mut p1 := browser.new_page()!
@@ -30,15 +30,15 @@ fn run() ! {
 	println('P2_TITLE: ${t2}')
 
 	if t1 != 'Example Domain' {
-		return error('halaman 1 salah: ${t1}')
+		return error('page 1 wrong: ${t1}')
 	}
 
-	// Menutup halaman 1 tidak boleh mengganggu halaman 2.
+	// Closing page 1 must not disturb page 2.
 	p1.close()!
 	still := p2.text()!
 	println('P2_TEXT_LEN_SESUDAH_P1_CLOSE: ${still.len}')
 	if still.len < 100 {
-		return error('halaman 2 rusak sesudah halaman 1 ditutup')
+		return error('page 2 broken after page 1 was closed')
 	}
 
 	println('MULTIPAGE_OK')

@@ -43,6 +43,15 @@ CI fails when it drifts.
   where the backend supports `Input` (clear capability error
   otherwise); verified live on Lightpanda (evaluate paths) and Termux
   Chromium (native paths) via `examples/input_more`.
+- Documentation language: all source doc comments and error messages
+  translated to English (the generated `docs/api.md` is now fully
+  English); README/examples aligned.
+- Session recovery: when the engine is killed mid-flight (LMK/crash),
+  `auto_recover` (default on) relaunches it, recreates registered
+  pages, reloads each page's last URL, and retries the failed call
+  once. `readable_text()` extracts main-content text. Verified live
+  by killing the engine mid-session on both backends
+  (`examples/recover`).
 - Fix: capability probing no longer probes `Input` via `.enable`
   (CDP has no such command on either backend); Input support comes
   from the backend declaration, enabling the native Chromium input

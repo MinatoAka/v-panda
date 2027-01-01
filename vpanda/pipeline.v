@@ -1,21 +1,23 @@
 module vpanda
 
-// Pipeline intervensi jalur CDP di atas transport apa pun (M0 diuji di atas
-// MockTransport; transport WS nyata adalah M1): sebelum kirim — pilih rute
-// dari capability backend, suntik sessionId flatten, jalankan hook kirim;
-// sesudah terima — klasifikasi frame, jalankan hook terima (normalisasi),
-// dan bungkus error mentah CDP menjadi error V berkonteks (metode fasad,
-// backend, rute). Rute yang unsupported gagal sebelum apa pun terkirim.
+// CDP intervention pipeline over any transport (M0 tested it over
+// MockTransport; the live WS transport is M1): before sending — pick the
+// route from the backend capability, inject the flatten sessionId, run
+// send hooks; after receiving — classify the frame, run receive hooks
+// (normalization), and wrap raw CDP errors into contextual V errors
+// (facade method, backend, route). An unsupported route fails before
+// anything is sent.
 
-// Transport adalah jalur teks dua arah tempat frame CDP mengalir.
+// Transport is the bidirectional text path CDP frames flow over.
 pub interface Transport {
 	send(text string) !
 	recv() !string
 }
 
-// MockTransport adalah transport in-memory untuk uji unit tanpa browser:
-// teks keluar tercatat di `sent`, teks masuk diambil berurutan dari
-// `incoming`. recv pada antrean kosong adalah error, bukan tebakan.
+// MockTransport is an in-memory transport for unit tests without a
+// browser: outgoing text is recorded in `sent`, incoming text is taken
+// in order from `incoming`. Receiving from an empty queue is an error,
+// not a guess.
 pub struct MockTransport {
 pub mut:
 	sent     []string
@@ -28,32 +30,32 @@ pub fn (mut t MockTransport) send(text string) ! {
 
 pub fn (mut t MockTransport) recv() !string {
 	if t.incoming.len == 0 {
-		return error('mock transport: antrean masuk kosong')
+		return error('mock transport: incoming queue is empty')
 	}
 	head := t.incoming[0]
 	t.incoming.delete(0)
 	return head
 }
 
-// Hook kirim mentransformasi request sesudah augmentasi pipeline, sebelum
-// serialisasi; hook terima menormalisasi frame sesudah klasifikasi.
+// Send hooks transform the request after pipeline augmentation, before
+// serialization; receive hooks normalize the frame after classification.
 pub struct Pipeline {
 pub mut:
 	capability Capability
 	backend_name string
-	session_id string // diisi ke request yang session_id-nya kosong
+	session_id string // filled into requests whose session_id is empty
 	send_hooks []fn (mut CdpRequest)
 	recv_hooks []fn (mut Frame)
 }
 
-// prepare adalah separuh kirim pipeline: pemilihan rute (unsupported gagal
-// di sini, sebelum apa pun terkirim), penyuntikan sessionId default, lalu
-// hook kirim. Dipakai `call` (mock transport) maupun Browser yang tangani
-// demux frame nyata sendiri.
+// prepare is the send half of the pipeline: route selection (unsupported
+// fails here, before anything is sent), default sessionId injection,
+// then send hooks. Used by `call` (mock transport) and by Browser, which
+// handles real-frame demultiplexing itself.
 pub fn (p Pipeline) prepare(facade_method string, req CdpRequest) !CdpRequest {
 	route := route_for(p.capability, facade_method)
 	if route == .unsupported {
-		return error('${facade_method} tidak didukung backend ${p.backend_name} (capability)')
+		return error('${facade_method} not supported by backend ${p.backend_name} (capability)')
 	}
 	mut r := req
 	if r.session_id == '' && p.session_id != '' {
@@ -65,8 +67,9 @@ pub fn (p Pipeline) prepare(facade_method string, req CdpRequest) !CdpRequest {
 	return r
 }
 
-// finish adalah separuh terima pipeline: hook terima (normalisasi), lalu
-// error mentah CDP dibungkus berkonteks metode fasad, backend, dan rute.
+// finish is the receive half of the pipeline: receive hooks
+// (normalization), then raw CDP errors wrapped with facade method,
+// backend, and route context.
 pub fn (p Pipeline) finish(facade_method string, req CdpRequest, mut frame Frame) !Frame {
 	for h in p.recv_hooks {
 		h(mut frame)
@@ -74,14 +77,14 @@ pub fn (p Pipeline) finish(facade_method string, req CdpRequest, mut frame Frame
 	msg := frame.error_message()
 	if msg != '' {
 		route := route_for(p.capability, facade_method)
-		return error('CDP ${req.method} gagal di backend ${p.backend_name} via rute ${route} untuk ${facade_method}: ${msg}')
+		return error('CDP ${req.method} failed on backend ${p.backend_name} via ${route} route for ${facade_method}: ${msg}')
 	}
 	return frame
 }
 
-// call menjalankan satu panggilan fasad melalui pipeline di atas transport
-// sinkron sederhana (mock pada test M0). `req` adalah request CDP yang
-// sebenarnya akan dikirim.
+// call runs one facade call through the pipeline over a simple
+// synchronous transport (the M0 mock). `req` is the CDP request
+// actually sent.
 pub fn (p Pipeline) call(mut t Transport, facade_method string, req CdpRequest) !Frame {
 	r := p.prepare(facade_method, req)!
 	t.send(r.to_json())!

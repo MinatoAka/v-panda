@@ -1,11 +1,12 @@
 module vpanda
 
-// Browser: spawn engine on-demand (Lightpanda default, Chromium opsional),
-// hubungkan WS, buat halaman, matikan proses deterministik di close().
-// Pola mengikuti jalur CDP builder yang terbukti: Lightpanda via
-// /json/version + Target.createTarget/attach flatten (telemetri mati);
-// Chromium via /json/list halaman langsung. Capability efektif diperbarui
-// dari probe enable runtime, bukan asumsi versi.
+// Browser: spawn the engine on demand (Lightpanda by default, Chromium
+// optional), connect the WS, create pages, and shut the process down
+// deterministically in close(). The pattern follows builder's proven
+// CDP path: Lightpanda via /json/version + Target.createTarget/attach
+// flatten (telemetry off); Chromium via the /json/list page target
+// directly. The effective capability is updated from runtime enable
+// probing, not version assumptions.
 
 import json2
 import net
@@ -20,15 +21,21 @@ pub:
 	port              int
 	timeout_ms        int = 30000
 	launch_timeout_ms int = 30000
-	// auto_download: bila binary Lightpanda lokal tak ditemukan, unduh
-	// rilis terpin (checksum diverifikasi) ke cache_dir. force_download
-	// memaksa jalur unduhan meski binary lokal ada (uji/refresh versi).
+	// auto_download: when no local Lightpanda binary is found, download
+	// the pinned release (checksum verified) into cache_dir.
+	// force_download forces the download path even when a local binary
+	// exists (test/version refresh).
 	auto_download bool = true
 	force_download bool
 	cache_dir       string // '' → ~/.cache/vpanda
+	// auto_recover: when the engine dies mid-flight (LMK kill, crash),
+	// relaunch it, recreate registered pages, reload each page's last
+	// URL, and retry the failed call exactly once. Off means the death
+	// error is surfaced as-is.
+	auto_recover bool = true
 }
 
-// NetworkEntry adalah satu entri log jaringan (dari event responseReceived).
+// NetworkEntry is one network log entry (from a responseReceived event).
 pub struct NetworkEntry {
 pub mut:
 	request_id    string
@@ -47,15 +54,20 @@ pub mut:
 	process     &os.Process
 	binary      string
 	port        int
-	profile_dir string // direktori profil Chromium sementara ('' untuk Lightpanda)
-	targets     []string // semua target halaman yang dibuat (Lightpanda: per halaman)
+	profile_dir string // temporary Chromium profile dir ('' for Lightpanda)
+	targets     []string // all created page targets
 	next_id     int
 	call_timeout_ms int = 30000
-	events      Demux // event yang disela saat menunggu respons, untuk wait_* M1/M2
+	events      Demux // events interrupted while awaiting a response, for wait_*
 	notes       []string
-	inflight    map[string]bool // request jaringan yang belum selesai (network idle)
+	inflight    map[string]bool // unfinished network requests (network idle)
 	net_pending map[string]NetworkEntry
 	net_log     []NetworkEntry
+	launch_opts LaunchOptions // kept for relaunch on auto-recovery
+	pages       []&Page       // all created pages (for recovery)
+	session_map map[string]string // old → new sessionId after relaunch
+	recovering  bool
+	closing     bool
 }
 
 fn free_port() !int {
@@ -75,8 +87,8 @@ fn version_ws_url(body string) string {
 	return ''
 }
 
-// kill_process mematikan proses secara deterministik: SIGTERM, tunggu
-// sebentar, SIGKILL bila masih hidup, lalu reap. Gagal total = error.
+// kill_process terminates the process deterministically: SIGTERM, a
+// short wait, SIGKILL if still alive, then reap. Total failure is an error.
 fn kill_process(mut p &os.Process) ! {
 	if p.is_alive() {
 		p.signal_term()
@@ -90,11 +102,11 @@ fn kill_process(mut p &os.Process) ! {
 	}
 	p.wait()
 	if p.is_alive() {
-		return error('proses browser masih hidup sesudah SIGTERM+SIGKILL')
+		return error('browser process still alive after SIGTERM+SIGKILL')
 	}
 }
 
-// launch men-spawn Lightpanda dan menghubungkan transport CDP-nya.
+// launch spawns Lightpanda and connects its CDP transport.
 pub fn launch() !&Browser {
 	return launch_with(LaunchOptions{})
 }
@@ -120,11 +132,11 @@ pub fn launch_with(opts LaunchOptions) !&Browser {
 			}
 			binary = ensure_lightpanda_binary(cache_root)!
 		} else {
-			return error('binary lightpanda tidak ditemukan (set VPANDA_BINARY, PATH, atau ~/.local/bin/lightpanda; auto_download nonaktif)')
+			return error('Lightpanda binary not found (set VPANDA_BINARY, PATH, or ~/.local/bin/lightpanda; auto_download is off)')
 		}
 	}
 	if !os.exists(binary) {
-		return error('binary lightpanda tidak ditemukan: ${binary} (set VPANDA_BINARY, PATH, atau ~/.local/bin/lightpanda)')
+		return error('Lightpanda binary not found: ${binary} (set VPANDA_BINARY, PATH, or ~/.local/bin/lightpanda)')
 	}
 	mut port := opts.port
 	if port == 0 {
@@ -145,12 +157,12 @@ pub fn launch_with(opts LaunchOptions) !&Browser {
 	})
 	proc.run()
 
-	// Poll /json/version sampai endpoint debugging siap.
+	// Poll /json/version until the debugging endpoint is ready.
 	mut ws_url := ''
 	deadline := time.now().unix_milli() + i64(opts.launch_timeout_ms)
 	for time.now().unix_milli() < deadline {
 		if !proc.is_alive() {
-			return error('proses lightpanda (${binary}) keluar sebelum endpoint CDP siap')
+			return error('Lightpanda process (${binary}) exited before the CDP endpoint was ready')
 		}
 		if r := http.get('http://127.0.0.1:${port}/json/version') {
 			ws_url = version_ws_url(r.body)
@@ -162,12 +174,12 @@ pub fn launch_with(opts LaunchOptions) !&Browser {
 	}
 	if ws_url == '' {
 		kill_process(mut proc) or {}
-		return error('endpoint debugging http://127.0.0.1:${port}/json/version tidak merespons dalam ${opts.launch_timeout_ms}ms')
+		return error('debugging endpoint http://127.0.0.1:${port}/json/version did not respond within ${opts.launch_timeout_ms}ms')
 	}
 
 	mut transport := new_ws_transport(ws_url) or {
 		kill_process(mut proc) or {}
-		return error('koneksi WebSocket CDP gagal: ${err}')
+		return error('CDP WebSocket connection failed: ${err}')
 	}
 
 	return &Browser{
@@ -183,6 +195,8 @@ pub fn launch_with(opts LaunchOptions) !&Browser {
 		call_timeout_ms: opts.timeout_ms
 		inflight:        {}
 		net_pending:     {}
+		launch_opts:     opts
+		session_map:     {}
 	}
 }
 
@@ -230,14 +244,14 @@ fn resolve_chromium_binary(explicit string) string {
 	return ''
 }
 
-// launch_chromium men-spawn Chromium headless dan menghubungkan langsung
-// ke target halaman dari /json/list (berbeda dengan Lightpanda yang
-// selalu browser-level + createTarget). Argumen mengikuti pola builder
-// yang terbukti terhadap Chrome headless.
+// launch_chromium spawns headless Chromium and connects directly to
+// the page target from /json/list (unlike Lightpanda, which is always
+// browser-level + createTarget). Arguments follow builder's proven
+// pattern for headless Chrome.
 fn launch_chromium(opts LaunchOptions) !&Browser {
 	binary := resolve_chromium_binary(opts.binary)
 	if binary == '' || !os.exists(binary) {
-		return error('binary chromium tidak ditemukan (set LaunchOptions.binary, env VPANDA_CHROMIUM, atau pasang google-chrome/chromium di PATH)')
+		return error('Chromium binary not found (set LaunchOptions.binary, env VPANDA_CHROMIUM, or install google-chrome/chromium on PATH)')
 	}
 	mut port := opts.port
 	if port == 0 {
@@ -268,7 +282,7 @@ fn launch_chromium(opts LaunchOptions) !&Browser {
 	for time.now().unix_milli() < deadline {
 		if !proc.is_alive() {
 			os.rmdir_all(profile) or {}
-			return error('proses chromium (${binary}) keluar sebelum endpoint CDP siap')
+			return error('Chromium process (${binary}) exited before the CDP endpoint was ready')
 		}
 		if r := http.get('http://127.0.0.1:${port}/json/list') {
 			target = parse_page_target(r.body)
@@ -281,13 +295,13 @@ fn launch_chromium(opts LaunchOptions) !&Browser {
 	if target.ws_url == '' {
 		kill_process(mut proc) or {}
 		os.rmdir_all(profile) or {}
-		return error('endpoint debugging http://127.0.0.1:${port}/json/list tidak merespons dalam ${opts.launch_timeout_ms}ms')
+		return error('debugging endpoint http://127.0.0.1:${port}/json/list did not respond within ${opts.launch_timeout_ms}ms')
 	}
 
 	mut transport := new_ws_transport(target.ws_url) or {
 		kill_process(mut proc) or {}
 		os.rmdir_all(profile) or {}
-		return error('koneksi WebSocket CDP chromium gagal: ${err}')
+		return error('CDP WebSocket connection (chromium) failed: ${err}')
 	}
 
 	mut targets := []string{}
@@ -309,10 +323,12 @@ fn launch_chromium(opts LaunchOptions) !&Browser {
 		call_timeout_ms: opts.timeout_ms
 		inflight:        {}
 		net_pending:     {}
+		launch_opts:     opts
+		session_map:     {}
 	}
 }
 
-// result_str membaca field string dari result respons CDP ('' bila absen).
+// result_str reads a string field from a CDP response result ('' if absent).
 fn result_str(frame Frame, key string) string {
 	result := frame.result_value()
 	if result is map[string]json2.Any {
@@ -322,15 +338,128 @@ fn result_str(frame Frame, key string) string {
 	return ''
 }
 
-// call_cdp mengirim satu request dan menunggu respons ber-id yang sama;
-// event yang menyela disimpan ke antrean events untuk wait_* berikutnya.
+// mapped_session follows the old → new sessionId mapping after a
+// relaunch (recovery), so calling Pages never notice.
+fn (mut b Browser) mapped_session(session_id string) string {
+	mut cur := session_id
+	for _ in 0 .. 16 {
+		if cur in b.session_map {
+			cur = b.session_map[cur]
+		} else {
+			break
+		}
+	}
+	return cur
+}
+
+fn (mut b Browser) is_transport_dead(msg string) bool {
+	if !isnil(b.transport) && b.transport.closed {
+		return true
+	}
+	return msg.contains('already closed') || msg.contains('broken pipe')
+		|| msg.contains('connection reset')
+}
+
+// call_cdp sends one request; when the transport dies mid-flight
+// (engine killed by LMK / crash) and auto_recover is on, it relaunches
+// the engine, recreates registered pages, and retries the call once.
 pub fn (mut b Browser) call_cdp(facade_method string, method string, params json2.Any, session_id string, timeout_ms int) !Frame {
+	return b.call_cdp_inner(facade_method, method, params, session_id, timeout_ms) or {
+		if b.launch_opts.auto_recover && !b.closing && !b.recovering
+			&& b.is_transport_dead(err.msg()) {
+			b.recover()!
+			return b.call_cdp_inner(facade_method, method, params, session_id, timeout_ms)
+		}
+		return error(err.msg())
+	}
+}
+
+// recover relaunches the engine and recreates registered pages
+// (new target/session, enable+probe, re-navigate to the last URL).
+fn (mut b Browser) recover() ! {
+	b.recovering = true
+	defer {
+		b.recovering = false
+	}
+	old_transport := b.transport
+	mut old_process := b.process
+	old_profile := b.profile_dir
+
+	opts := LaunchOptions{
+		backend:           b.launch_opts.backend
+		binary:            b.binary
+		port:              0
+		timeout_ms:        b.launch_opts.timeout_ms
+		launch_timeout_ms: b.launch_opts.launch_timeout_ms
+		auto_download:     b.launch_opts.auto_download
+		force_download:    false
+		cache_dir:         b.launch_opts.cache_dir
+		auto_recover:      b.launch_opts.auto_recover
+	}
+	fresh := launch_with(opts)!
+
+	b.transport = fresh.transport
+	b.process = fresh.process
+	b.port = fresh.port
+	b.profile_dir = fresh.profile_dir
+	b.pipeline = fresh.pipeline
+	b.targets = fresh.targets
+	b.events = Demux{}
+	b.inflight = {}
+	b.net_pending = {}
+	b.net_log = []
+
+	old_transport.close_ws()
+	kill_process(mut old_process) or {}
+	if old_profile != '' && old_profile != b.profile_dir {
+		os.rmdir_all(old_profile) or {}
+	}
+
+	timeout := b.call_timeout_ms
+	for i in 0 .. b.pages.len {
+		mut page := b.pages[i]
+		if b.backend == .chromium {
+			b.call_cdp_inner('page', 'Page.enable', json2.null, '', timeout)!
+			b.pipeline.capability = apply_probe(b.pipeline.capability, 'Page', true)
+			b.probe_domains('')
+			if page.last_url != '' {
+				page.goto(page.last_url)!
+			}
+		} else {
+			created := b.call_cdp_inner('target', 'Target.createTarget', json2.Any(map[string]json2.Any{
+				'url': 'about:blank',
+			}), '', timeout)!
+			tid := result_str(created, 'targetId')
+			attached := b.call_cdp_inner('target', 'Target.attachToTarget', json2.Any(map[string]json2.Any{
+				'targetId': tid
+				'flatten':  true,
+			}), '', timeout)!
+			new_sid := result_str(attached, 'sessionId')
+			b.session_map[page.session_id] = new_sid
+			page.session_id = new_sid
+			page.target_id = tid
+			b.targets << tid
+			b.call_cdp_inner('page', 'Page.enable', json2.null, new_sid, timeout)!
+			b.pipeline.capability = apply_probe(b.pipeline.capability, 'Page', true)
+			b.probe_domains(new_sid)
+			if page.last_url != '' {
+				page.goto(page.last_url)!
+			}
+		}
+	}
+}
+
+// call_cdp_inner sends one request and waits for the response with the
+// same id; events interrupted along the way are queued in events for
+// later wait_* calls.
+fn (mut b Browser) call_cdp_inner(facade_method string, method string, params json2.Any, session_id string, timeout_ms int) !Frame {
+	sid := b.mapped_session(session_id)
 	b.next_id++
 	req := CdpRequest{
 		id:         b.next_id
 		method:     method
 		params:     params
-		session_id: session_id
+		session_id: sid
 	}
 	prepared := b.pipeline.prepare(facade_method, req)!
 	b.transport.send(prepared.to_json())!
@@ -341,7 +470,7 @@ pub fn (mut b Browser) call_cdp(facade_method string, method string, params json
 			break
 		}
 		raw := b.transport.recv_timeout(remaining) or {
-			return error('timeout menunggu respons CDP ${method} setelah ${timeout_ms}ms di backend ${b.pipeline.backend_name}')
+			return error('timeout waiting for CDP response ${method} after ${timeout_ms}ms on backend ${b.pipeline.backend_name}')
 		}
 		mut frame := classify_frame(raw)!
 		if frame.is_response() && frame.response_id() == prepared.id {
@@ -349,21 +478,21 @@ pub fn (mut b Browser) call_cdp(facade_method string, method string, params json
 		}
 		b.events.pending << frame
 	}
-	return error('timeout menunggu respons CDP ${method} setelah ${timeout_ms}ms di backend ${b.pipeline.backend_name}')
+	return error('timeout waiting for CDP response ${method} after ${timeout_ms}ms on backend ${b.pipeline.backend_name}')
 }
 
-// call_raw mengirim panggilan CDP tanpa pemeriksaan rute capability —
-// untuk probe domain (fasad 'target' selalu native sehingga prepare
-// lolos; konteks error menyebutnya apa adanya).
+// call_raw sends a CDP call without the capability route check — for
+// domain probing (the 'target' facade is always native so prepare
+// passes; the error context says so as-is).
 pub fn (mut b Browser) call_raw(method string, params json2.Any, session_id string, timeout_ms int) !Frame {
 	return b.call_cdp('target', method, params, session_id, timeout_ms)
 }
 
-// probe_domains memperbarui capability efektif dari enable runtime
-// terhadap binary yang sedang berjalan; hasilnya dicatat di notes.
-// Domain Input tidak di-probe lewat enable: CDP memang tidak punya
-// perintah Input.enable (Chromium pun menolaknya) — dukungannya diambil
-// dari tabel deklarasi backend (Lightpanda: tidak ada; Chromium: ada).
+// probe_domains updates the effective capability from runtime enable
+// results against the running binary; outcomes land in notes.
+// The Input domain is not probed via enable: CDP has no Input.enable
+// command (Chromium rejects it too) — its support comes from the
+// backend declaration table (Lightpanda: no; Chromium: yes).
 fn (mut b Browser) probe_domains(session_id string) {
 	for domain in ['Runtime', 'DOM', 'Network'] {
 		mut ok := false
@@ -378,14 +507,14 @@ fn (mut b Browser) probe_domains(session_id string) {
 		if ok {
 			b.notes << 'probe ${domain}.enable: ok'
 		} else {
-			b.notes << 'probe ${domain}.enable: gagal (${detail})'
+			b.notes << 'probe ${domain}.enable: failed (${detail})'
 		}
 	}
 }
 
-// pump_events menunggu satu frame masuk sampai timeout_ms dan
-// mengantrekannya ke events (untuk pemompaan di luar call_cdp, mis.
-// wait_for_network_idle). Timeout/koneksi putus = false, bukan error.
+// pump_events waits up to timeout_ms for one incoming frame and queues
+// it in events (for pumping outside call_cdp, e.g. wait_for_network_idle).
+// Timeout/dead connection is false, not an error.
 fn (mut b Browser) pump_events(timeout_ms int) bool {
 	raw := b.transport.recv_timeout(timeout_ms) or { return false }
 	frame := classify_frame(raw) or { return true }
@@ -452,10 +581,10 @@ fn (mut b Browser) handle_network_event(frame Frame) {
 	}
 }
 
-// process_network_events memproses event Network.* yang terantre di
-// events menjadi pelacakan inflight + log, dan membuangnya dari antrean.
-// Urutan maju wajib dipertahankan: loadingFinished yang diproses sebelum
-// requestWillBeSent-nya akan meninggalkan inflight tak terbersihkan.
+// process_network_events folds queued Network.* events into inflight
+// tracking + log, removing them from the queue.
+// Forward order is mandatory: a loadingFinished processed before its
+// requestWillBeSent would leave inflight permanently dirty.
 fn (mut b Browser) process_network_events() {
 	mut i := 0
 	for i < b.events.pending.len {
@@ -469,18 +598,22 @@ fn (mut b Browser) process_network_events() {
 	}
 }
 
-// network_log mengembalikan entri jaringan yang teramati sejauh ini
-// (event yang terantre saat panggilan/wait diproses lebih dulu).
+// network_log returns the network entries observed so far (queued
+// events from calls/waits are processed first).
 pub fn (mut b Browser) network_log() []NetworkEntry {
 	b.process_network_events()
 	return b.net_log
 }
 
-// new_page: Lightpanda lewat createTarget+attach flatten; Chromium
-// langsung memakai target halaman dari /json/list (session ''). Page.enable
-// wajib; domain lain di-probe runtime dan capability efektif diperbarui.
+// new_page: Lightpanda via createTarget + flatten attach; Chromium
+// uses the /json/list page target directly (session ''). Page.enable
+// is required; other domains are runtime-probed and the effective
+// capability is updated.
 pub fn (mut b Browser) new_page() !&Page {
 	timeout := b.call_timeout_ms
+	if b.backend == .chromium && b.pages.len > 0 {
+		return error('multi-page not supported on chromium backend (page-scoped connection); use one page per Browser')
+	}
 	mut session_id := ''
 	mut page_target := ''
 	if b.backend != .chromium {
@@ -489,7 +622,7 @@ pub fn (mut b Browser) new_page() !&Page {
 		}), '', timeout)!
 		target_id := result_str(created, 'targetId')
 		if target_id == '' || target_id == 'null' {
-			return error('Target.createTarget tidak mengembalikan targetId')
+			return error('Target.createTarget returned no targetId')
 		}
 		attached := b.call_cdp('target', 'Target.attachToTarget', json2.Any(map[string]json2.Any{
 			'targetId': target_id
@@ -497,7 +630,7 @@ pub fn (mut b Browser) new_page() !&Page {
 		}), '', timeout)!
 		session_id = result_str(attached, 'sessionId')
 		if session_id == '' || session_id == 'null' {
-			return error('Target.attachToTarget tidak mengembalikan sessionId')
+			return error('Target.attachToTarget returned no sessionId')
 		}
 		b.targets << target_id
 		page_target = target_id
@@ -509,16 +642,20 @@ pub fn (mut b Browser) new_page() !&Page {
 	b.pipeline.capability = apply_probe(b.pipeline.capability, 'Page', true)
 	b.probe_domains(session_id)
 
-	return &Page{
+	mut page := &Page{
 		browser:    b
 		session_id: session_id
 		target_id:  page_target
 	}
+	b.pages << page
+	return page
 }
 
-// close menutup target, transport, dan proses — semua langkah dicoba
-// meski langkah sebelumnya gagal; error pertama dilaporkan di akhir.
+// close closes targets, transport, and process — every step is
+// attempted even when an earlier one fails; the first error is
+// reported at the end.
 pub fn (mut b Browser) close() ! {
+	b.closing = true
 	mut first_err := ''
 	if b.backend != .chromium {
 		for target in b.targets {

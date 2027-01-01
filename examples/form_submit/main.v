@@ -9,7 +9,7 @@ fn run() ! {
 	})!
 	println('BACKEND: ${if backend == .chromium { 'chromium' } else { 'lightpanda' }}')
 	defer {
-		browser.close() or { eprintln('close gagal: ${err}') }
+		browser.close() or { eprintln('close failed: ${err}') }
 	}
 	mut page := browser.new_page()!
 	page.set_content(form_html)!
@@ -21,7 +21,7 @@ fn run() ! {
 	dom_value := page.evaluate_string("document.querySelector('#name').value")!
 	println('FIELD_VALUE: ${dom_value}')
 	if dom_value != 'panda' {
-		return error('nilai field dari DOM bukan panda: ${dom_value}')
+		return error('field value from DOM is not panda: ${dom_value}')
 	}
 
 	page.click('#go')!
@@ -29,7 +29,7 @@ fn run() ! {
 	result := page.evaluate_string("document.querySelector('#result').textContent")!
 	println('RESULT_TEXT: ${result}')
 	if result != 'submitted:panda' {
-		return error('hasil submit dari DOM tidak sesuai: ${result}')
+		return error('submit result from DOM does not match: ${result}')
 	}
 
 	println('FORM_OK')

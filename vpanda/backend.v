@@ -1,9 +1,9 @@
 module vpanda
 
-// Discovery binary engine: urutan blueprint adalah env VPANDA_BINARY →
-// hasil lookup PATH → ~/.local/bin/lightpanda; bila tak ditemukan,
-// unduhan terpin upstream sebagai fallback (keputusan distribusi biner
-// di blueprint) supaya pengguna tidak perlu langkah manual.
+// Engine binary discovery: blueprint order is VPANDA_BINARY env →
+// PATH lookup result → ~/.local/bin/lightpanda; when none is found,
+// the pinned upstream download is the fallback (binary distribution
+// decision in the blueprint) so users need no manual install step.
 
 import crypto.sha256
 import net.http
@@ -11,8 +11,8 @@ import os
 
 pub const default_binary_name = 'lightpanda'
 
-// resolve_binary memilih path binary dengan prioritas di atas. String
-// kosong berarti sumber tersebut tidak tersedia.
+// resolve_binary picks the binary path by the priority above. An empty
+// string means that source is unavailable.
 pub fn resolve_binary(env_value string, path_value string, home string) string {
 	if env_value != '' {
 		return env_value
@@ -23,8 +23,8 @@ pub fn resolve_binary(env_value string, path_value string, home string) string {
 	return '${home}/.local/bin/${default_binary_name}'
 }
 
-// backend_from_env membaca backend pilihan dari VPANDA_BACKEND
-// ('chromium' → chromium, lainnya → lightpanda default).
+// backend_from_env reads the chosen backend from VPANDA_BACKEND
+// ('chromium' → chromium, anything else → lightpanda default).
 pub fn backend_from_env() BackendKind {
 	if os.getenv('VPANDA_BACKEND') == 'chromium' {
 		return .chromium
@@ -72,14 +72,15 @@ pub fn pinned_asset_for(arch string) !PinnedAsset {
 			sha256: pinned_aarch64_sha256
 		}
 	}
-	return error('arsitektur tidak didukung unduhan terpin lightpanda: ${arch}')
+	return error('architecture not supported by the pinned Lightpanda download: ${arch}')
 }
 
-// ensure_lightpanda_binary mengembalikan path binary terpin di cache
-// `${cache_root}/${versi}-${arch}/lightpanda`, mengunduhnya dari rilis
-// upstream bila belum ada atau checksum cache tak cocok. Checksum
-// diverifikasi sebelum eksekusi apa pun; versi cache lama diprune;
-// binary diuji jalan (`version`) sebelum diserahkan.
+// ensure_lightpanda_binary returns the pinned binary path in the cache
+// `${cache_root}/${version}-${arch}/lightpanda`, downloading it from the
+// upstream release when missing or when the cached checksum mismatches.
+// The checksum is verified before anything executes; stale cache
+// versions are pruned; the binary must pass a `version` run before it
+// is handed back.
 pub fn ensure_lightpanda_binary(cache_root string) !string {
 	arch := host_arch()
 	asset := pinned_asset_for(arch)!
@@ -94,22 +95,22 @@ pub fn ensure_lightpanda_binary(cache_root string) !string {
 	os.mkdir_all(dir)!
 	url := 'https://github.com/lightpanda-io/browser/releases/download/${pinned_lightpanda_version}/${asset.asset}'
 	resp := http.get(url) or {
-		return error('unduh lightpanda gagal (jaringan?): ${err}')
+		return error('Lightpanda download failed (network?): ${err}')
 	}
 	if resp.status_code != 200 {
-		return error('unduh lightpanda HTTP ${resp.status_code} dari ${url}')
+		return error('Lightpanda download HTTP ${resp.status_code} from ${url}')
 	}
 	data := resp.body.bytes()
 	digest := sha256_hex(data)
 	if digest != asset.sha256 {
-		return error('checksum unduhan lightpanda tidak cocok (dapat ${digest}, harus ${asset.sha256}); unduhan dibatalkan')
+		return error('Lightpanda download checksum mismatch (got ${digest}, expected ${asset.sha256}); download discarded')
 	}
 	os.write_bytes(path, data)!
 	chmod := os.exec(['chmod', '700', path])
 	if chmod.exit_code != 0 {
-		return error('chmod binary lightpanda terunduh gagal: ${chmod.output}')
+		return error('chmod on downloaded Lightpanda binary failed: ${chmod.output}')
 	}
-	// Prune cache versi/arch lama (best-effort).
+	// Prune stale version/arch caches (best effort).
 	keep := '${pinned_lightpanda_version}-${arch}'
 	entries := os.ls(cache_root) or { []string{} }
 	for name in entries {
@@ -119,7 +120,7 @@ pub fn ensure_lightpanda_binary(cache_root string) !string {
 	}
 	vr := os.exec([path, 'version'])
 	if vr.exit_code != 0 {
-		return error('binary lightpanda terunduh gagal uji jalan: ${vr.output}')
+		return error('downloaded Lightpanda binary failed its version run: ${vr.output}')
 	}
 	return path
 }

@@ -85,7 +85,7 @@ fn test_demux_out_of_order() {
 	assert ev.event_method() == 'Page.loadEventFired'
 	assert d.len() == 1
 
-	// respons yang sudah diambil tidak bisa diambil dua kali
+	// an already-taken response cannot be taken twice
 	mut missing := false
 	if f := d.take_response(1) {
 		assert f.response_id() == 1

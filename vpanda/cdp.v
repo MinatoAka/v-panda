@@ -1,27 +1,27 @@
 module vpanda
 
-// Helper murni jalur CDP (M0): bangun request dan klasifikasikan frame masuk
-// (respons vs event) tanpa menyentuh browser mana pun. Transport WS nyata
-// adalah milestone M1; bentuk data di file ini adalah kontrak yang dipakai
-// transport itu nanti.
+// Pure CDP path helpers (M0): build requests and classify incoming
+// frames (response vs event) without touching any browser. The live WS
+// transport is milestone M1; the data shapes in this file are the
+// contract that transport uses.
 
 import json2
 
-// CdpRequest adalah satu panggilan CDP: id numerik wajib (kunci demux
-// respons), method bertitik (mis. `Page.navigate`), params JSON mentah
-// sebagai json2.Any (json2.null berarti tanpa params), dan session_id
-// flatten opsional (kosong = level browser).
+// CdpRequest is one CDP call: a required numeric id (the response
+// demux key), a dotted method (e.g. `Page.navigate`), raw JSON params
+// as json2.Any (json2.null means no params), and an optional flatten
+// session_id (empty means browser-level).
 pub struct CdpRequest {
 pub:
 	id     int
 	method string
 	params json2.Any = json2.null
 pub mut:
-	session_id string // dapat ditulis pipeline/hook kirim
+	session_id string // writable by the pipeline/send hooks
 }
 
-// to_json menyerialisasi request ke satu frame teks CDP. params yang null
-// dan session_id kosong tidak ditulis, sesuai bentuk yang diterima engine.
+// to_json serializes the request into one CDP text frame. Null params
+// and an empty session_id are omitted, matching the shape engines accept.
 pub fn (r CdpRequest) to_json() string {
 	mut m := map[string]json2.Any{}
 	m['id'] = r.id
@@ -40,8 +40,8 @@ pub fn (r CdpRequest) to_json() string {
 	return json2.encode(m, json2.EncoderOptions{})
 }
 
-// ResponseFrame adalah balasan atas CdpRequest: membawa id yang sama,
-// result bila sukses, atau pesan error bila gagal.
+// ResponseFrame is the reply to a CdpRequest: it carries the same id,
+// a result on success, or an error message on failure.
 pub struct ResponseFrame {
 pub:
 	id            int
@@ -50,7 +50,7 @@ pub:
 	error_message string
 }
 
-// EventFrame adalah notifikasi engine: method + params, per sesi target.
+// EventFrame is an engine notification: method + params, per target session.
 pub struct EventFrame {
 pub:
 	method     string
@@ -58,7 +58,7 @@ pub:
 	params     json2.Any = json2.null
 }
 
-// Frame adalah satu pesan masuk terklasifikasi: respons atau event.
+// Frame is one classified incoming message: response or event.
 pub type Frame = ResponseFrame | EventFrame
 
 pub fn (f Frame) is_response() bool {
@@ -114,18 +114,18 @@ fn str_of(v json2.Any) string {
 	}
 }
 
-// as_map mengambil Any sebagai objek; dipakai test dan jalur yang sudah
-// memvalidasi bentuknya. Panic di sini menandakan invariant pemanggil rusak,
-// bukan input engine mentah (jalur mentah memakai match di classify_frame).
+// as_map takes an Any as an object; used by tests and by paths that have
+// already validated the shape. A panic here means a broken caller
+// invariant, not raw engine input (raw paths match in classify_frame).
 fn as_map(v json2.Any) map[string]json2.Any {
 	if v is map[string]json2.Any {
 		return v
 	}
-	panic('json2.Any bukan objek JSON')
+	panic('json2.Any is not a JSON object')
 }
 
-// any_at membaca kunci objek JSON; kunci absen menghasilkan null (pemanggil
-// yang butuh kepastian memeriksa `'kunci' in m` lebih dulu).
+// any_at reads a JSON object key; a missing key yields null (callers
+// needing certainty check `'key' in m` first).
 fn any_at(m map[string]json2.Any, key string) json2.Any {
 	return m[key] or { json2.null }
 }
@@ -139,17 +139,17 @@ fn int_of(v json2.Any) int {
 	}
 }
 
-// classify_frame mem-parsing satu teks frame CDP menjadi Frame. Frame dengan
-// `id` adalah respons; frame dengan `method` adalah event; selain itu (atau
-// JSON tak valid / bukan objek) adalah error — demux tidak pernah menelan
-// frame asing secara diam-diam.
+// classify_frame parses one CDP frame text into a Frame. A frame with
+// `id` is a response; a frame with `method` is an event; anything else
+// (or invalid JSON / a non-object) is an error — the demux never
+// silently swallows a foreign frame.
 pub fn classify_frame(text string) !Frame {
 	decoded := json2.decode[json2.Any](text, json2.DecoderOptions{})!
 	mut m := map[string]json2.Any{}
 	if decoded is map[string]json2.Any {
 		m = decoded.clone()
 	} else {
-		return error('frame CDP bukan objek JSON: ${text}')
+		return error('CDP frame is not a JSON object: ${text}')
 	}
 	mut sid := ''
 	if 'sessionId' in m {
@@ -191,5 +191,5 @@ pub fn classify_frame(text string) !Frame {
 			params:     params
 		}
 	}
-	return error('frame CDP tanpa id/method (bukan respons/event): ${text}')
+	return error('CDP frame without id/method (neither response nor event): ${text}')
 }

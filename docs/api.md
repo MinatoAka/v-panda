@@ -33,8 +33,8 @@ classified, so new API always gets a conscious tier.
 
 #### `pub fn backend_from_env() BackendKind`
 
-backend_from_env membaca backend pilihan dari VPANDA_BACKEND
-('chromium' → chromium, lainnya → lightpanda default).
+backend_from_env reads the chosen backend from VPANDA_BACKEND
+('chromium' → chromium, anything else → lightpanda default).
 
 ### vpanda/browser.v
 
@@ -48,18 +48,24 @@ binary            string
 port              int
 timeout_ms        int = 30000
 launch_timeout_ms int = 30000
-// auto_download: bila binary Lightpanda lokal tak ditemukan, unduh
-// rilis terpin (checksum diverifikasi) ke cache_dir. force_download
-// memaksa jalur unduhan meski binary lokal ada (uji/refresh versi).
+// auto_download: when no local Lightpanda binary is found, download
+// the pinned release (checksum verified) into cache_dir.
+// force_download forces the download path even when a local binary
+// exists (test/version refresh).
 auto_download bool = true
 force_download bool
 cache_dir       string // '' → ~/.cache/vpanda
+// auto_recover: when the engine dies mid-flight (LMK kill, crash),
+// relaunch it, recreate registered pages, reload each page's last
+// URL, and retry the failed call exactly once. Off means the death
+// error is surfaced as-is.
+auto_recover bool = true
 }
 ```
 
 #### `pub struct NetworkEntry`
 
-NetworkEntry adalah satu entri log jaringan (dari event responseReceived).
+NetworkEntry is one network log entry (from a responseReceived event).
 
 ```v
 pub struct NetworkEntry {
@@ -84,39 +90,46 @@ pipeline    Pipeline
 process     &os.Process
 binary      string
 port        int
-profile_dir string // direktori profil Chromium sementara ('' untuk Lightpanda)
-targets     []string // semua target halaman yang dibuat (Lightpanda: per halaman)
+profile_dir string // temporary Chromium profile dir ('' for Lightpanda)
+targets     []string // all created page targets
 next_id     int
 call_timeout_ms int = 30000
-events      Demux // event yang disela saat menunggu respons, untuk wait_* M1/M2
+events      Demux // events interrupted while awaiting a response, for wait_*
 notes       []string
-inflight    map[string]bool // request jaringan yang belum selesai (network idle)
+inflight    map[string]bool // unfinished network requests (network idle)
 net_pending map[string]NetworkEntry
 net_log     []NetworkEntry
+launch_opts LaunchOptions // kept for relaunch on auto-recovery
+pages       []&Page       // all created pages (for recovery)
+session_map map[string]string // old → new sessionId after relaunch
+recovering  bool
+closing     bool
 }
 ```
 
 #### `pub fn launch() !&Browser`
 
-launch men-spawn Lightpanda dan menghubungkan transport CDP-nya.
+launch spawns Lightpanda and connects its CDP transport.
 
 #### `pub fn launch_with(opts LaunchOptions) !&Browser`
 
 #### `pub fn (mut b Browser) network_log() []NetworkEntry`
 
-network_log mengembalikan entri jaringan yang teramati sejauh ini
-(event yang terantre saat panggilan/wait diproses lebih dulu).
+network_log returns the network entries observed so far (queued
+events from calls/waits are processed first).
 
 #### `pub fn (mut b Browser) new_page() !&Page`
 
-new_page: Lightpanda lewat createTarget+attach flatten; Chromium
-langsung memakai target halaman dari /json/list (session ''). Page.enable
-wajib; domain lain di-probe runtime dan capability efektif diperbarui.
+new_page: Lightpanda via createTarget + flatten attach; Chromium
+uses the /json/list page target directly (session ''). Page.enable
+is required; other domains are runtime-probed and the effective
+capability is updated.
 
 #### `pub fn (mut b Browser) close() !`
 
-close menutup target, transport, dan proses — semua langkah dicoba
-meski langkah sebelumnya gagal; error pertama dilaporkan di akhir.
+close closes targets, transport, and process — every step is
+attempted even when an earlier one fails; the first error is
+reported at the end.
 
 ### vpanda/capability.v
 
@@ -131,14 +144,14 @@ chromium
 
 #### `pub struct Capability`
 
-Capability adalah matriks dukungan satu backend: domain CDP mana yang
-tersedia dan apakah screenshot didukung.
+Capability is one backend's support matrix: which CDP domains exist
+and whether screenshots are supported.
 
 ```v
 pub struct Capability {
 pub:
-backend   BackendKind
-domains   map[string]bool
+backend    BackendKind
+domains    map[string]bool
 screenshot bool
 }
 ```
@@ -147,14 +160,15 @@ screenshot bool
 
 #### `pub fn lightpanda_capability() Capability`
 
-lightpanda_capability adalah deklarasi awal blueprint: Page/Runtime
-inti tersedia; DOM parsial dan Input tidak tersedia sehingga metode
-terkait jatuh ke evaluate; screenshot best-effort dari layout aproksimasi.
+lightpanda_capability is the blueprint's initial declaration: core
+Page/Runtime available; DOM partial and Input unavailable, so related
+methods fall back to evaluate; best-effort screenshot from an
+approximate layout.
 
 #### `pub fn chromium_capability() Capability`
 
-chromium_capability: backend pembanding penuh (di CI) — semua domain
-utama tersedia sehingga rute native yang dipakai.
+chromium_capability: the full comparison backend (used in CI) — all
+major domains available, so native routes are taken.
 
 ### vpanda/page.v
 
@@ -165,16 +179,17 @@ pub struct Page {
 pub mut:
 browser    &Browser
 session_id string
-target_id  string // diisi untuk backend Lightpanda (close per halaman)
+target_id  string // filled on the Lightpanda backend (per-page close)
+last_url   string // last successful URL (for automatic recovery)
 }
 ```
 
 #### `pub struct ElementHandle`
 
-ElementHandle adalah pegangan ke elemen pertama yang cocok dengan
-selektor, di halaman tertentu. Disimpan sebagai selektor (bukan node
-id CDP) supaya portabel antar-backend: tiap operasi me-query ulang
-elemennya lewat jalur evaluate/Input yang berlaku saat itu.
+ElementHandle is a handle to the first element matching a selector,
+on a specific page. It stores the selector (not a CDP node id) so it
+stays portable across backends: each operation re-queries the element
+over the evaluate/Input path in effect at that moment.
 
 ```v
 pub struct ElementHandle {
@@ -186,130 +201,141 @@ selector string
 
 #### `pub fn (mut p Page) evaluate_any(expression string) !json2.Any`
 
-evaluate_any menjalankan ekspresi dan mengembalikan result.value
-sebagai json2.Any apa adanya (string/number/bool/array/objek) —
-fondasi untuk konsumen yang butuh nilai terstruktur, bukan teks.
+evaluate_any runs an expression and returns result.value as a raw
+json2.Any (string/number/bool/array/object) — the foundation for
+consumers that need structured values, not text.
 
 #### `pub fn (mut p Page) evaluate_string(expression string) !string`
 
-evaluate_string menjalankan ekspresi dan mengembalikan result.value
-sebagai string (nilai non-string diserialisasi JSON).
+evaluate_string runs an expression and returns result.value as a
+string (non-string values are JSON-serialized).
 
 #### `pub fn (mut p Page) goto(url string) !`
 
-goto menavigasi dan menunggu lifecycle selesai: event load bila datang,
-selain itu document.readyState complete/interactive — sampai timeout.
+goto navigates and waits for the lifecycle to finish: the load event
+when it arrives, otherwise document.readyState complete/interactive —
+until the timeout.
 
 #### `pub fn (mut p Page) content() !string`
 
-content mengembalikan HTML halaman saat ini (DOM serialisasi via evaluate).
+content returns the current page HTML (DOM serialization via evaluate).
 
 #### `pub fn (mut p Page) text() !string`
 
-text mengembalikan teks halaman: textContent dari clone body tanpa
-script/style/noscript, di-trim. Layout-free (bukan innerText) karena
-engine tidak me-paint — teks yang dibaca mesin adalah jalur utama.
+text returns the page text: textContent of a body clone without
+script/style/noscript, trimmed. Layout-free (not innerText) because
+the engine does not paint — machine-read text is the primary path.
 
 #### `pub fn (mut p Page) query_selector(selector string) !string`
 
-query_selector mengembalikan outerHTML elemen pertama yang cocok,
-atau '' bila tidak ada. Jalur evaluate menggantikan domain DOM parsial.
+query_selector returns the outerHTML of the first matching element,
+or '' when there is none. The evaluate path replaces the partial DOM
+domain.
 
 #### `pub fn (mut p Page) query_selector_all(selector string) ![]string`
 
-query_selector_all mengembalikan outerHTML semua elemen yang cocok.
+query_selector_all returns the outerHTML of every matching element.
 
 #### `pub fn (mut p Page) query_handle(selector string) !&ElementHandle`
 
-query_handle mengembalikan ElementHandle untuk selektor ini setelah
-memverifikasi elemennya ada saat ini; selektor tak cocok = error jelas.
+query_handle returns an ElementHandle for this selector after
+verifying the element currently exists; no match is a clear error.
 
 #### `pub fn (mut h ElementHandle) click() !`
 
-click pada elemen pegangan ini (rute mengikuti capability halaman).
+click clicks this handle's element (route follows the page capability).
 
 #### `pub fn (mut h ElementHandle) type_text(text string) !`
 
-type_text mengisi elemen pegangan ini (rute mengikuti capability).
+type_text fills this handle's element (route follows the capability).
 
 #### `pub fn (mut h ElementHandle) text() !string`
 
-text mengembalikan textContent elemen pegangan ini, dipangkas.
-Elemen yang sudah hilang dari DOM menghasilkan error jelas.
+text returns this handle element's textContent, trimmed. An element
+that has left the DOM is a clear error.
 
 #### `pub fn (mut p Page) press_key(key string) !`
 
-press_key menekan satu tombol (keydown+keyup): Input.dispatchKeyEvent
-bila didukung, selain itu KeyboardEvent sintetis ke elemen aktif.
+press_key presses one key (keydown+keyup): Input.dispatchKeyEvent
+where supported, otherwise synthetic KeyboardEvents to the active
+element.
 
 #### `pub fn (mut p Page) mouse_move(x f64, y f64) !`
 
-mouse_move menggerakkan pointer mouse tepercaya ke koordinat halaman.
-Hanya backend dengan domain Input; selain itu error capability jelas.
+mouse_move moves the trusted mouse pointer to page coordinates.
+Only backends with the Input domain; otherwise a clear capability error.
 
 #### `pub fn (mut p Page) mouse_click(x f64, y f64) !`
 
-mouse_click mengklik kiri di koordinat halaman: move + press + release
-lewat domain Input (event tepercaya). Backend tanpa Input = error jelas.
+mouse_click left-clicks at page coordinates: move + press + release
+over the Input domain (trusted events). Backends without Input get a
+clear capability error.
 
 #### `pub fn (mut p Page) set_content(html string) !`
 
-set_content mengganti dokumen halaman dengan HTML yang diberikan
-(document.open/write/close via evaluate) — primitif untuk halaman
-lokal/contoh tanpa dependensi jaringan.
+set_content replaces the page document with the given HTML
+(document.open/write/close via evaluate) — a primitive for local
+pages/examples without network dependency.
 
 #### `pub fn (mut p Page) click(selector string) !`
 
-click mengklik elemen pertama yang cocok. Rute mengikuti capability:
-domain Input yang mendukung memakai event mouse CDP tepercaya pada
-pusat elemen; selain itu dispatch click via evaluate. Elemen absen
-adalah error jelas, bukan klik kosong.
+click clicks the first matching element. The route follows the
+capability: a supporting Input domain uses trusted CDP mouse events
+at the element center; otherwise click dispatch via evaluate. A
+missing element is a clear error, not an empty click.
 
 #### `pub fn (mut p Page) type_text(selector string, text string) !`
 
-type_text mengisi nilai field input/textarea yang cocok dengan text:
-fokus, lalu Input.insertText bila backend mendukungnya, selain itu
-native value setter + event input/change via evaluate (menembus
-binding framework yang hanya membaca event). Nilai akhir diverifikasi
-dari DOM — beda dengan hasil berarti error.
+type_text fills the matching input/textarea field with text: focus,
+then Input.insertText where the backend supports it, otherwise the
+native value setter + input/change events via evaluate (through
+framework bindings that only read events). The final value is
+verified from the DOM — a mismatch is an error.
 
 #### `pub fn (mut p Page) screenshot(path string) !int`
 
-screenshot meminta tangkapan PNG halaman dan menulisnya ke path;
-mengembalikan jumlah byte. Best-effort: backend yang menolak
-Page.captureScreenshot menghasilkan error jelas berkonteks backend —
-di Lightpanda hasilnya bukan render pixel-accurate (engine tidak
-me-paint), di Chromium tangkapan layarnya nyata.
+screenshot captures the page PNG and writes it to path, returning
+the byte count. Best-effort: a backend refusing Page.captureScreenshot
+produces a clear backend-contextual error — on Lightpanda the result
+is not pixel-accurate (the engine does not paint), on Chromium the
+capture is real.
 
 #### `pub fn (mut p Page) wait_for_function(expression string) !`
 
-wait_for_function menunggu ekspresi JS bernilai truthy: polling
-evaluate sampai timeout (pola page.waitForFunction Puppeteer).
+wait_for_function waits for a JS expression to become truthy: poll
+evaluate until the timeout (the Puppeteer page.waitForFunction shape).
 
 #### `pub fn (mut p Page) wait_for_network_idle(quiet_ms int) !`
 
-wait_for_network_idle menunggu jaringan tenang: memompa event masuk,
-melacak request yang masih menggantung (Network domain), dan pulang
-setelah quiet_ms tanpa request aktif. Timeout = error berkonteks
-jumlah request yang masih menggantung.
+wait_for_network_idle waits for the network to go quiet: it pumps
+incoming events, tracks still-hanging requests (Network domain),
+and returns after quiet_ms with no active request. A timeout is an
+error carrying the count (and URLs) of hanging requests.
 
 #### `pub fn (mut p Page) close() !`
 
-close menutup halaman ini saja (Target.closeTarget untuk Lightpanda).
-Backend Chromium memakai koneksi page-scoped: menutup halaman berarti
-menutup browser — error jelas, pakai browser.close().
+close closes just this page (Target.closeTarget on Lightpanda).
+The Chromium backend uses a page-scoped connection: closing the page
+means closing the browser — a clear error; use browser.close().
 
 #### `pub fn (mut p Page) emulate_color_scheme(scheme string) !`
 
-emulate_color_scheme menetapkan skema warna teremulasi
-(Emulation.setEmulatedMedia prefers-color-scheme). Backend tanpa
-domain Emulation menghasilkan error capability yang jelas.
+emulate_color_scheme sets the emulated color scheme
+(Emulation.setEmulatedMedia prefers-color-scheme). Backends without
+the Emulation domain produce a clear capability error.
+
+#### `pub fn (mut p Page) readable_text() !string`
+
+readable_text extracts the main-content text: the main/article
+subtree (or body) without script/style/nav/header/footer/aside/form,
+whitespace collapsed — for scraping and agent consumption. Unlike
+text(), which reads the whole body as-is.
 
 #### `pub fn (mut p Page) wait_for_selector(selector string) !`
 
-wait_for_selector menunggu elemen muncul: polling evaluate `querySelector`
-sampai timeout — dirakit dari pola yang tersedia di semua backend,
-bukan bergantung pada satu domain event.
+wait_for_selector waits for an element to appear: poll evaluate
+`querySelector` until the timeout — assembled from patterns available
+on every backend, not dependent on a single event domain.
 
 ## Low-level API
 
@@ -319,8 +345,8 @@ bukan bergantung pada satu domain event.
 
 #### `pub fn resolve_binary(env_value string, path_value string, home string) string`
 
-resolve_binary memilih path binary dengan prioritas di atas. String
-kosong berarti sumber tersebut tidak tersedia.
+resolve_binary picks the binary path by the priority above. An empty
+string means that source is unavailable.
 
 #### `pub const pinned_lightpanda_version = '1.0.11'`
 
@@ -340,59 +366,61 @@ sha256 string
 
 #### `pub fn ensure_lightpanda_binary(cache_root string) !string`
 
-ensure_lightpanda_binary mengembalikan path binary terpin di cache
-`${cache_root}/${versi}-${arch}/lightpanda`, mengunduhnya dari rilis
-upstream bila belum ada atau checksum cache tak cocok. Checksum
-diverifikasi sebelum eksekusi apa pun; versi cache lama diprune;
-binary diuji jalan (`version`) sebelum diserahkan.
+ensure_lightpanda_binary returns the pinned binary path in the cache
+`${cache_root}/${version}-${arch}/lightpanda`, downloading it from the
+upstream release when missing or when the cached checksum mismatches.
+The checksum is verified before anything executes; stale cache
+versions are pruned; the binary must pass a `version` run before it
+is handed back.
 
 ### vpanda/browser.v
 
 #### `pub fn (mut b Browser) call_cdp(facade_method string, method string, params json2.Any, session_id string, timeout_ms int) !Frame`
 
-call_cdp mengirim satu request dan menunggu respons ber-id yang sama;
-event yang menyela disimpan ke antrean events untuk wait_* berikutnya.
+call_cdp sends one request; when the transport dies mid-flight
+(engine killed by LMK / crash) and auto_recover is on, it relaunches
+the engine, recreates registered pages, and retries the call once.
 
 #### `pub fn (mut b Browser) call_raw(method string, params json2.Any, session_id string, timeout_ms int) !Frame`
 
-call_raw mengirim panggilan CDP tanpa pemeriksaan rute capability —
-untuk probe domain (fasad 'target' selalu native sehingga prepare
-lolos; konteks error menyebutnya apa adanya).
+call_raw sends a CDP call without the capability route check — for
+domain probing (the 'target' facade is always native so prepare
+passes; the error context says so as-is).
 
 ### vpanda/capability.v
 
 #### `pub fn apply_probe(cap Capability, domain string, ok bool) Capability`
 
-apply_probe memperbarui satu domain capability dari hasil probe runtime
-(enable berhasil/gagal pada binary yang sedang berjalan), capability
-asalnya — termasuk tabel deklarasi awal — tidak diubah.
+apply_probe updates one capability domain from a runtime probe result
+(enable succeeded/failed on the running binary); the source
+capability — including the initial declaration table — is unchanged.
 
 #### `pub enum Route`
 
-Route adalah jalur terpilih untuk satu panggilan fasad.
+Route is the chosen path for one facade call.
 
 ```v
 pub enum Route {
-native      // domain CDP asli backend
-evaluate    // Runtime.evaluate (portabel antar-backend)
-unsupported // backend aktif tidak bisa melayani
+native      // the backend's native CDP domain
+evaluate    // Runtime.evaluate (portable across backends)
+unsupported // the active backend cannot serve this
 }
 ```
 
 #### `pub fn route_for(cap Capability, facade_method string) Route`
 
-route_for memilih rute metode fasad pada capability backend tertentu.
-Prinsip blueprint: selector/content evaluate-first; input memakai domain
-Input bila tersedia, jatuh ke dispatch event via evaluate bila tidak.
+route_for picks the route of a facade method on a backend capability.
+Blueprint principle: selectors/content are evaluate-first; input uses
+the Input domain when available and falls back to evaluate dispatch.
 
 ### vpanda/cdp.v
 
 #### `pub struct CdpRequest`
 
-CdpRequest adalah satu panggilan CDP: id numerik wajib (kunci demux
-respons), method bertitik (mis. `Page.navigate`), params JSON mentah
-sebagai json2.Any (json2.null berarti tanpa params), dan session_id
-flatten opsional (kosong = level browser).
+CdpRequest is one CDP call: a required numeric id (the response
+demux key), a dotted method (e.g. `Page.navigate`), raw JSON params
+as json2.Any (json2.null means no params), and an optional flatten
+session_id (empty means browser-level).
 
 ```v
 pub struct CdpRequest {
@@ -401,19 +429,19 @@ id     int
 method string
 params json2.Any = json2.null
 pub mut:
-session_id string // dapat ditulis pipeline/hook kirim
+session_id string // writable by the pipeline/send hooks
 }
 ```
 
 #### `pub fn (r CdpRequest) to_json() string`
 
-to_json menyerialisasi request ke satu frame teks CDP. params yang null
-dan session_id kosong tidak ditulis, sesuai bentuk yang diterima engine.
+to_json serializes the request into one CDP text frame. Null params
+and an empty session_id are omitted, matching the shape engines accept.
 
 #### `pub struct ResponseFrame`
 
-ResponseFrame adalah balasan atas CdpRequest: membawa id yang sama,
-result bila sukses, atau pesan error bila gagal.
+ResponseFrame is the reply to a CdpRequest: it carries the same id,
+a result on success, or an error message on failure.
 
 ```v
 pub struct ResponseFrame {
@@ -427,7 +455,7 @@ error_message string
 
 #### `pub struct EventFrame`
 
-EventFrame adalah notifikasi engine: method + params, per sesi target.
+EventFrame is an engine notification: method + params, per target session.
 
 ```v
 pub struct EventFrame {
@@ -440,7 +468,7 @@ params     json2.Any = json2.null
 
 #### `pub type Frame = ResponseFrame | EventFrame`
 
-Frame adalah satu pesan masuk terklasifikasi: respons atau event.
+Frame is one classified incoming message: response or event.
 
 #### `pub fn (f Frame) is_response() bool`
 
@@ -458,10 +486,10 @@ Frame adalah satu pesan masuk terklasifikasi: respons atau event.
 
 #### `pub fn classify_frame(text string) !Frame`
 
-classify_frame mem-parsing satu teks frame CDP menjadi Frame. Frame dengan
-`id` adalah respons; frame dengan `method` adalah event; selain itu (atau
-JSON tak valid / bukan objek) adalah error — demux tidak pernah menelan
-frame asing secara diam-diam.
+classify_frame parses one CDP frame text into a Frame. A frame with
+`id` is a response; a frame with `method` is an event; anything else
+(or invalid JSON / a non-object) is an error — the demux never
+silently swallows a foreign frame.
 
 ### vpanda/demux.v
 
@@ -478,28 +506,29 @@ pending []Frame
 
 #### `pub fn (mut d Demux) feed(text string) !`
 
-feed mem-parsing satu teks frame dan memasukkannya ke antrean. Teks yang
-bukan frame CDP valid menghasilkan error dan tidak mengotori antrean.
+feed parses one frame text and queues it. Text that is not a valid
+CDP frame is an error and does not pollute the queue.
 
 #### `pub fn (mut d Demux) take_response(id int) !Frame`
 
-take_response mengambil (dan menghapus) respons ber-id tersebut.
+take_response takes (and removes) the response with that id.
 
 #### `pub fn (mut d Demux) take_event(session_id string, method string) !Frame`
 
-take_event mengambil (dan menghapus) event method pada sesi tersebut.
+take_event takes (and removes) the event with that method on that session.
 
 ### vpanda/pipeline.v
 
 #### `pub interface Transport`
 
-Transport adalah jalur teks dua arah tempat frame CDP mengalir.
+Transport is the bidirectional text path CDP frames flow over.
 
 #### `pub struct MockTransport`
 
-MockTransport adalah transport in-memory untuk uji unit tanpa browser:
-teks keluar tercatat di `sent`, teks masuk diambil berurutan dari
-`incoming`. recv pada antrean kosong adalah error, bukan tebakan.
+MockTransport is an in-memory transport for unit tests without a
+browser: outgoing text is recorded in `sent`, incoming text is taken
+in order from `incoming`. Receiving from an empty queue is an error,
+not a guess.
 
 ```v
 pub struct MockTransport {
@@ -515,15 +544,15 @@ incoming []string
 
 #### `pub struct Pipeline`
 
-Hook kirim mentransformasi request sesudah augmentasi pipeline, sebelum
-serialisasi; hook terima menormalisasi frame sesudah klasifikasi.
+Send hooks transform the request after pipeline augmentation, before
+serialization; receive hooks normalize the frame after classification.
 
 ```v
 pub struct Pipeline {
 pub mut:
 capability Capability
 backend_name string
-session_id string // diisi ke request yang session_id-nya kosong
+session_id string // filled into requests whose session_id is empty
 send_hooks []fn (mut CdpRequest)
 recv_hooks []fn (mut Frame)
 }
@@ -531,21 +560,22 @@ recv_hooks []fn (mut Frame)
 
 #### `pub fn (p Pipeline) prepare(facade_method string, req CdpRequest) !CdpRequest`
 
-prepare adalah separuh kirim pipeline: pemilihan rute (unsupported gagal
-di sini, sebelum apa pun terkirim), penyuntikan sessionId default, lalu
-hook kirim. Dipakai `call` (mock transport) maupun Browser yang tangani
-demux frame nyata sendiri.
+prepare is the send half of the pipeline: route selection (unsupported
+fails here, before anything is sent), default sessionId injection,
+then send hooks. Used by `call` (mock transport) and by Browser, which
+handles real-frame demultiplexing itself.
 
 #### `pub fn (p Pipeline) finish(facade_method string, req CdpRequest, mut frame Frame) !Frame`
 
-finish adalah separuh terima pipeline: hook terima (normalisasi), lalu
-error mentah CDP dibungkus berkonteks metode fasad, backend, dan rute.
+finish is the receive half of the pipeline: receive hooks
+(normalization), then raw CDP errors wrapped with facade method,
+backend, and route context.
 
 #### `pub fn (p Pipeline) call(mut t Transport, facade_method string, req CdpRequest) !Frame`
 
-call menjalankan satu panggilan fasad melalui pipeline di atas transport
-sinkron sederhana (mock pada test M0). `req` adalah request CDP yang
-sebenarnya akan dikirim.
+call runs one facade call through the pipeline over a simple
+synchronous transport (the M0 mock). `req` is the CDP request
+actually sent.
 
 ### vpanda/transport_ws.v
 
@@ -564,20 +594,20 @@ closed   bool
 
 #### `pub fn new_ws_transport(url string) !&WsTransport`
 
-new_ws_transport menghubungkan ke endpoint CDP dan menyalakan listener.
+new_ws_transport connects to the CDP endpoint and starts the listener.
 
 #### `pub fn (mut t WsTransport) send(text string) !`
 
 #### `pub fn (mut t WsTransport) recv_timeout(timeout_ms int) !string`
 
-recv_timeout mengambil frame teks berikutnya, menunggu maksimal
-timeout_ms. Habis waktu adalah error — bukan frame kosong karangan.
+recv_timeout takes the next text frame, waiting at most timeout_ms.
+Running out of time is an error — never an invented empty frame.
 
 #### `pub fn (mut t WsTransport) recv() !string`
 
 #### `pub fn (mut t WsTransport) close_ws()`
 
-close_ws menutup handshake, menunggu listener selesai, lalu dispose.
+close_ws closes the handshake, waits for the listener, then disposes.
 
 ## Known limitations
 

@@ -1,9 +1,10 @@
 module vpanda
 
-// Page (M1 inti): navigasi dengan tunggu lifecycle (event Page.loadEventFired
-// yang disela call_cdp sudah terantre di Browser.events; fallback polling
-// document.readyState seperti pola builder), content() dan evaluate_string
-// lewat Runtime.evaluate — jalur evaluate-first yang portabel antar-backend.
+// Page: navigation with lifecycle waiting (Page.loadEventFired events
+// interrupted by call_cdp are already queued in Browser.events; polling
+// document.readyState is the fallback, builder-style), content() and
+// evaluate_string over Runtime.evaluate — the evaluate-first path that
+// is portable across backends.
 
 import encoding.base64
 import json2
@@ -14,13 +15,14 @@ pub struct Page {
 pub mut:
 	browser    &Browser
 	session_id string
-	target_id  string // diisi untuk backend Lightpanda (close per halaman)
+	target_id  string // filled on the Lightpanda backend (per-page close)
+	last_url   string // last successful URL (for automatic recovery)
 }
 
-// ElementHandle adalah pegangan ke elemen pertama yang cocok dengan
-// selektor, di halaman tertentu. Disimpan sebagai selektor (bukan node
-// id CDP) supaya portabel antar-backend: tiap operasi me-query ulang
-// elemennya lewat jalur evaluate/Input yang berlaku saat itu.
+// ElementHandle is a handle to the first element matching a selector,
+// on a specific page. It stores the selector (not a CDP node id) so it
+// stays portable across backends: each operation re-queries the element
+// over the evaluate/Input path in effect at that moment.
 pub struct ElementHandle {
 pub mut:
 	page     &Page
@@ -37,9 +39,9 @@ fn (mut p Page) evaluate_frame(expression string) !Frame {
 	return b.call_cdp('evaluate', 'Runtime.evaluate', params, p.session_id, b.call_timeout_ms)
 }
 
-// remote_map mengambil RemoteObject dari respons Runtime.evaluate:
-// bentuk CDP-nya bersarang dua lapis (result.result), beda dengan
-// panggilan domain biasa yang result-nya satu lapis.
+// remote_map takes the RemoteObject from a Runtime.evaluate response:
+// the CDP shape nests two levels deep (result.result), unlike ordinary
+// domain calls whose result is a single level.
 fn remote_map(frame Frame) map[string]json2.Any {
 	result := frame.result_value()
 	if result is map[string]json2.Any {
@@ -56,31 +58,31 @@ fn remote_str(frame Frame, key string) string {
 	return str_of(any_at(remote_map(frame), key))
 }
 
-// evaluate_result_map menjalankan ekspresi dan mengembalikan RemoteObject
-// hasilnya; exception di halaman menjadi error V berpesan exception-nya.
+// evaluate_result_map runs an expression and returns its RemoteObject;
+// a page exception becomes a V error carrying the exception text.
 fn (mut p Page) evaluate_result_map(expression string) !map[string]json2.Any {
 	frame := p.evaluate_frame(expression)!
 	result := frame.result_value()
 	if result is map[string]json2.Any {
 		rm := result.clone()
 		if 'exceptionDetails' in rm {
-			return error('exception saat evaluasi: ${exception_text(any_at(rm, 'exceptionDetails'))}')
+			return error('exception during evaluation: ${exception_text(any_at(rm, 'exceptionDetails'))}')
 		}
 		return remote_map(frame)
 	}
-	return error('hasil Runtime.evaluate bukan objek result')
+	return error('Runtime.evaluate result is not a result object')
 }
 
-// evaluate_any menjalankan ekspresi dan mengembalikan result.value
-// sebagai json2.Any apa adanya (string/number/bool/array/objek) —
-// fondasi untuk konsumen yang butuh nilai terstruktur, bukan teks.
+// evaluate_any runs an expression and returns result.value as a raw
+// json2.Any (string/number/bool/array/object) — the foundation for
+// consumers that need structured values, not text.
 pub fn (mut p Page) evaluate_any(expression string) !json2.Any {
 	m := p.evaluate_result_map(expression)!
 	return any_at(m, 'value')
 }
 
-// evaluate_string menjalankan ekspresi dan mengembalikan result.value
-// sebagai string (nilai non-string diserialisasi JSON).
+// evaluate_string runs an expression and returns result.value as a
+// string (non-string values are JSON-serialized).
 pub fn (mut p Page) evaluate_string(expression string) !string {
 	m := p.evaluate_result_map(expression)!
 	return str_of(any_at(m, 'value'))
@@ -102,7 +104,7 @@ fn exception_text(details json2.Any) string {
 			return first_line(text, 300)
 		}
 	}
-	return 'exceptionDetails tanpa teks'
+	return 'exceptionDetails without text'
 }
 
 fn first_line(s string, max_len int) string {
@@ -113,15 +115,16 @@ fn first_line(s string, max_len int) string {
 	return line
 }
 
-// goto menavigasi dan menunggu lifecycle selesai: event load bila datang,
-// selain itu document.readyState complete/interactive — sampai timeout.
+// goto navigates and waits for the lifecycle to finish: the load event
+// when it arrives, otherwise document.readyState complete/interactive —
+// until the timeout.
 pub fn (mut p Page) goto(url string) ! {
 	mut b := p.browser
 	timeout := b.call_timeout_ms
 
-	// Buang event load basi dari halaman awal (about:blank ikut menembak
-	// Page.loadEventFired dan terantre di Browser.events) — tanpa ini
-	// goto pulang sebelum navigasi nyata selesai.
+	// Drain stale load events from the initial page (about:blank also
+	// fires Page.loadEventFired, queued in Browser.events) — without
+	// this, goto returns before the real navigation finishes.
 	for _ in 0 .. 16 {
 		if ev := b.events.take_event(p.session_id, 'Page.loadEventFired') {
 			assert ev.event_method() == 'Page.loadEventFired'
@@ -135,8 +138,9 @@ pub fn (mut p Page) goto(url string) ! {
 	}), p.session_id, timeout)!
 	et := result_str(nav, 'errorText')
 	if et != '' && et != 'null' {
-		return error('navigasi gagal: ${et}')
+		return error('navigation failed: ${et}')
 	}
+	p.last_url = url
 
 	deadline := time.now().unix_milli() + i64(timeout)
 	for time.now().unix_milli() < deadline {
@@ -145,12 +149,12 @@ pub fn (mut p Page) goto(url string) ! {
 		}
 		time.sleep(100 * time.millisecond)
 	}
-	return error('halaman tidak selesai dimuat dalam ${timeout}ms: ${url}')
+	return error('page did not finish loading within ${timeout}ms: ${url}')
 }
 
-// load_done: event load segar sesudah drain, atau fallback readyState
-// 'complete' yang dokumennya sudah dokumen tujuan (location.href cocok) —
-// readyState halaman lama tidak dihitung selesai.
+// load_done: a fresh load event after the drain, or the readyState
+// 'complete' fallback whose document is already the target document
+// (location.href matches) — the old page's readyState does not count.
 fn (mut p Page) load_done(url string) bool {
 	mut b := p.browser
 	if ev := b.events.take_event(p.session_id, 'Page.loadEventFired') {
@@ -165,33 +169,34 @@ fn (mut p Page) load_done(url string) bool {
 	return remote_str(fh, 'value') == url
 }
 
-// content mengembalikan HTML halaman saat ini (DOM serialisasi via evaluate).
+// content returns the current page HTML (DOM serialization via evaluate).
 pub fn (mut p Page) content() !string {
 	return p.evaluate_string('document.documentElement.outerHTML')
 }
 
-// js_string mengutip string sebagai literal JS yang aman (JSON encoding
-// dipakai apa adanya — untuk selektor dan ekspresi buatan wrapper).
+// js_string quotes a string as a safe JS literal (JSON encoding used
+// as-is — for selectors and wrapper-built expressions).
 fn js_string(s string) string {
 	return json2.encode(s, json2.EncoderOptions{})
 }
 
-// text mengembalikan teks halaman: textContent dari clone body tanpa
-// script/style/noscript, di-trim. Layout-free (bukan innerText) karena
-// engine tidak me-paint — teks yang dibaca mesin adalah jalur utama.
+// text returns the page text: textContent of a body clone without
+// script/style/noscript, trimmed. Layout-free (not innerText) because
+// the engine does not paint — machine-read text is the primary path.
 pub fn (mut p Page) text() !string {
 	s := p.evaluate_string("(()=>{const b=document.body;if(!b)return'';const c=b.cloneNode(true);c.querySelectorAll('script,style,noscript').forEach(e=>e.remove());return c.textContent||''})()")!
 	return s.trim_space()
 }
 
-// query_selector mengembalikan outerHTML elemen pertama yang cocok,
-// atau '' bila tidak ada. Jalur evaluate menggantikan domain DOM parsial.
+// query_selector returns the outerHTML of the first matching element,
+// or '' when there is none. The evaluate path replaces the partial DOM
+// domain.
 pub fn (mut p Page) query_selector(selector string) !string {
 	expr := "(()=>{const e=document.querySelector(${js_string(selector)});return e?e.outerHTML:''})()"
 	return p.evaluate_string(expr)
 }
 
-// query_selector_all mengembalikan outerHTML semua elemen yang cocok.
+// query_selector_all returns the outerHTML of every matching element.
 pub fn (mut p Page) query_selector_all(selector string) ![]string {
 	expr := "Array.from(document.querySelectorAll(${js_string(selector)})).map(e=>e.outerHTML)"
 	m := p.evaluate_result_map(expr)!
@@ -214,12 +219,12 @@ fn float_of(v json2.Any) f64 {
 	}
 }
 
-// query_handle mengembalikan ElementHandle untuk selektor ini setelah
-// memverifikasi elemennya ada saat ini; selektor tak cocok = error jelas.
+// query_handle returns an ElementHandle for this selector after
+// verifying the element currently exists; no match is a clear error.
 pub fn (mut p Page) query_handle(selector string) !&ElementHandle {
 	exists := p.evaluate_string("!!document.querySelector(${js_string(selector)})")!
 	if exists != 'true' {
-		return error('elemen tidak ditemukan untuk query_handle: ${selector}')
+		return error('element not found for query_handle: ${selector}')
 	}
 	return &ElementHandle{
 		page:     p
@@ -227,25 +232,25 @@ pub fn (mut p Page) query_handle(selector string) !&ElementHandle {
 	}
 }
 
-// click pada elemen pegangan ini (rute mengikuti capability halaman).
+// click clicks this handle's element (route follows the page capability).
 pub fn (mut h ElementHandle) click() ! {
 	mut p := h.page
 	p.click(h.selector)!
 }
 
-// type_text mengisi elemen pegangan ini (rute mengikuti capability).
+// type_text fills this handle's element (route follows the capability).
 pub fn (mut h ElementHandle) type_text(text string) ! {
 	mut p := h.page
 	p.type_text(h.selector, text)!
 }
 
-// text mengembalikan textContent elemen pegangan ini, dipangkas.
-// Elemen yang sudah hilang dari DOM menghasilkan error jelas.
+// text returns this handle element's textContent, trimmed. An element
+// that has left the DOM is a clear error.
 pub fn (mut h ElementHandle) text() !string {
 	mut p := h.page
 	s := p.evaluate_string("(()=>{const e=document.querySelector(${js_string(h.selector)});return e?(e.textContent||''):null})()")!
 	if s == 'null' {
-		return error('elemen tidak ditemukan untuk text: ${h.selector}')
+		return error('element not found for text: ${h.selector}')
 	}
 	return s.trim_space()
 }
@@ -271,13 +276,14 @@ fn key_code(key string) int {
 	}
 }
 
-// press_key menekan satu tombol (keydown+keyup): Input.dispatchKeyEvent
-// bila didukung, selain itu KeyboardEvent sintetis ke elemen aktif.
+// press_key presses one key (keydown+keyup): Input.dispatchKeyEvent
+// where supported, otherwise synthetic KeyboardEvents to the active
+// element.
 pub fn (mut p Page) press_key(key string) ! {
 	mut b := p.browser
 	route := route_for(b.pipeline.capability, 'keyboard')
 	if route == .unsupported {
-		return error('keyboard tidak didukung backend ${b.pipeline.backend_name} (capability)')
+		return error('keyboard not supported by backend ${b.pipeline.backend_name} (capability)')
 	}
 	if route == .native {
 		for typ in ['keyDown', 'keyUp'] {
@@ -292,16 +298,16 @@ pub fn (mut p Page) press_key(key string) ! {
 	js := "(()=>{const t=document.activeElement||document.body;if(!t)return false;t.dispatchEvent(new KeyboardEvent('keydown',{key:${js_string(key)},bubbles:true}));t.dispatchEvent(new KeyboardEvent('keyup',{key:${js_string(key)},bubbles:true}));return true})()"
 	ok := p.evaluate_string(js)!
 	if ok != 'true' {
-		return error('press_key gagal: tidak ada elemen aktif')
+		return error('press_key failed: no active element')
 	}
 }
 
-// mouse_move menggerakkan pointer mouse tepercaya ke koordinat halaman.
-// Hanya backend dengan domain Input; selain itu error capability jelas.
+// mouse_move moves the trusted mouse pointer to page coordinates.
+// Only backends with the Input domain; otherwise a clear capability error.
 pub fn (mut p Page) mouse_move(x f64, y f64) ! {
 	mut b := p.browser
 	if route_for(b.pipeline.capability, 'mouse') != .native {
-		return error('mouse tidak didukung backend ${b.pipeline.backend_name} (capability)')
+		return error('mouse not supported by backend ${b.pipeline.backend_name} (capability)')
 	}
 	b.call_cdp('mouse', 'Input.dispatchMouseEvent', json2.Any(map[string]json2.Any{
 		'type': 'mouseMoved'
@@ -310,12 +316,13 @@ pub fn (mut p Page) mouse_move(x f64, y f64) ! {
 	}), p.session_id, b.call_timeout_ms)!
 }
 
-// mouse_click mengklik kiri di koordinat halaman: move + press + release
-// lewat domain Input (event tepercaya). Backend tanpa Input = error jelas.
+// mouse_click left-clicks at page coordinates: move + press + release
+// over the Input domain (trusted events). Backends without Input get a
+// clear capability error.
 pub fn (mut p Page) mouse_click(x f64, y f64) ! {
 	mut b := p.browser
 	if route_for(b.pipeline.capability, 'mouse') != .native {
-		return error('mouse tidak didukung backend ${b.pipeline.backend_name} (capability)')
+		return error('mouse not supported by backend ${b.pipeline.backend_name} (capability)')
 	}
 	p.mouse_move(x, y)!
 	b.call_cdp('mouse', 'Input.dispatchMouseEvent', json2.Any(map[string]json2.Any{
@@ -334,32 +341,33 @@ pub fn (mut p Page) mouse_click(x f64, y f64) ! {
 	}), p.session_id, b.call_timeout_ms)!
 }
 
-// set_content mengganti dokumen halaman dengan HTML yang diberikan
-// (document.open/write/close via evaluate) — primitif untuk halaman
-// lokal/contoh tanpa dependensi jaringan.
+// set_content replaces the page document with the given HTML
+// (document.open/write/close via evaluate) — a primitive for local
+// pages/examples without network dependency.
 pub fn (mut p Page) set_content(html string) ! {
 	p.evaluate_string('document.open();document.write(${js_string(html)});document.close()')!
 }
 
-// element_center_js adalah ekspresi JS pusat bounding-box elemen (JSON).
+// element_center_js is the JS expression for an element's bounding-box
+// center (JSON).
 fn element_center_js(selector string) string {
 	return "(()=>{const e=document.querySelector(${js_string(selector)});if(!e)return null;const r=e.getBoundingClientRect();return JSON.stringify({x:r.x+r.width/2,y:r.y+r.height/2})})()"
 }
 
-// click mengklik elemen pertama yang cocok. Rute mengikuti capability:
-// domain Input yang mendukung memakai event mouse CDP tepercaya pada
-// pusat elemen; selain itu dispatch click via evaluate. Elemen absen
-// adalah error jelas, bukan klik kosong.
+// click clicks the first matching element. The route follows the
+// capability: a supporting Input domain uses trusted CDP mouse events
+// at the element center; otherwise click dispatch via evaluate. A
+// missing element is a clear error, not an empty click.
 pub fn (mut p Page) click(selector string) ! {
 	mut b := p.browser
 	route := route_for(b.pipeline.capability, 'click')
 	if route == .unsupported {
-		return error('click tidak didukung backend ${b.pipeline.backend_name} (capability)')
+		return error('click not supported by backend ${b.pipeline.backend_name} (capability)')
 	}
 	if route == .native {
 		raw := p.evaluate_string(element_center_js(selector))!
 		if raw == '' || raw == 'null' {
-			return error('elemen tidak ditemukan untuk click: ${selector}')
+			return error('element not found for click: ${selector}')
 		}
 		decoded := json2.decode[json2.Any](raw, json2.DecoderOptions{})!
 		if decoded is map[string]json2.Any {
@@ -387,29 +395,29 @@ pub fn (mut p Page) click(selector string) ! {
 			}), p.session_id, b.call_timeout_ms)!
 			return
 		}
-		return error('elemen tidak ditemukan untuk click: ${selector}')
+		return error('element not found for click: ${selector}')
 	}
 	ok := p.evaluate_string("(()=>{const e=document.querySelector(${js_string(selector)});if(!e)return false;e.click();return true})()")!
 	if ok != 'true' {
-		return error('elemen tidak ditemukan untuk click: ${selector}')
+		return error('element not found for click: ${selector}')
 	}
 }
 
-// type_text mengisi nilai field input/textarea yang cocok dengan text:
-// fokus, lalu Input.insertText bila backend mendukungnya, selain itu
-// native value setter + event input/change via evaluate (menembus
-// binding framework yang hanya membaca event). Nilai akhir diverifikasi
-// dari DOM — beda dengan hasil berarti error.
+// type_text fills the matching input/textarea field with text: focus,
+// then Input.insertText where the backend supports it, otherwise the
+// native value setter + input/change events via evaluate (through
+// framework bindings that only read events). The final value is
+// verified from the DOM — a mismatch is an error.
 pub fn (mut p Page) type_text(selector string, text string) ! {
 	mut b := p.browser
 	route := route_for(b.pipeline.capability, 'type')
 	if route == .unsupported {
-		return error('type tidak didukung backend ${b.pipeline.backend_name} (capability)')
+		return error('type not supported by backend ${b.pipeline.backend_name} (capability)')
 	}
 	if route == .native {
 		focused := p.evaluate_string("(()=>{const e=document.querySelector(${js_string(selector)});if(!e)return false;e.focus();return true})()")!
 		if focused != 'true' {
-			return error('elemen tidak ditemukan untuk type: ${selector}')
+			return error('element not found for type: ${selector}')
 		}
 		b.call_cdp('type', 'Input.insertText', json2.Any(map[string]json2.Any{
 			'text': text,
@@ -419,15 +427,15 @@ pub fn (mut p Page) type_text(selector string, text string) ! {
 	js := "(()=>{const e=document.querySelector(${js_string(selector)});if(!e)return false;e.focus();const proto=e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;const setter=Object.getOwnPropertyDescriptor(proto,'value').set;setter.call(e,${js_string(text)});e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return e.value===${js_string(text)}})()"
 	ok := p.evaluate_string(js)!
 	if ok != 'true' {
-		return error('type gagal terverifikasi dari DOM untuk: ${selector}')
+		return error('type verification from DOM failed for: ${selector}')
 	}
 }
 
-// screenshot meminta tangkapan PNG halaman dan menulisnya ke path;
-// mengembalikan jumlah byte. Best-effort: backend yang menolak
-// Page.captureScreenshot menghasilkan error jelas berkonteks backend —
-// di Lightpanda hasilnya bukan render pixel-accurate (engine tidak
-// me-paint), di Chromium tangkapan layarnya nyata.
+// screenshot captures the page PNG and writes it to path, returning
+// the byte count. Best-effort: a backend refusing Page.captureScreenshot
+// produces a clear backend-contextual error — on Lightpanda the result
+// is not pixel-accurate (the engine does not paint), on Chromium the
+// capture is real.
 pub fn (mut p Page) screenshot(path string) !int {
 	mut b := p.browser
 	frame := b.call_cdp('screenshot', 'Page.captureScreenshot', json2.Any(map[string]json2.Any{
@@ -435,15 +443,15 @@ pub fn (mut p Page) screenshot(path string) !int {
 	}), p.session_id, b.call_timeout_ms)!
 	data_b64 := result_str(frame, 'data')
 	if data_b64 == '' || data_b64 == 'null' {
-		return error('screenshot: backend ${b.pipeline.backend_name} tidak mengembalikan data')
+		return error('screenshot: backend ${b.pipeline.backend_name} returned no data')
 	}
 	bytes := base64.decode(data_b64)
 	os.write_bytes(path, bytes)!
 	return bytes.len
 }
 
-// wait_for_function menunggu ekspresi JS bernilai truthy: polling
-// evaluate sampai timeout (pola page.waitForFunction Puppeteer).
+// wait_for_function waits for a JS expression to become truthy: poll
+// evaluate until the timeout (the Puppeteer page.waitForFunction shape).
 pub fn (mut p Page) wait_for_function(expression string) ! {
 	timeout := p.browser.call_timeout_ms
 	deadline := time.now().unix_milli() + i64(timeout)
@@ -461,13 +469,13 @@ pub fn (mut p Page) wait_for_function(expression string) ! {
 		}
 		time.sleep(100 * time.millisecond)
 	}
-	return error('timeout menunggu fungsi ${expression} setelah ${timeout}ms')
+	return error('timeout waiting for function ${expression} after ${timeout}ms')
 }
 
-// wait_for_network_idle menunggu jaringan tenang: memompa event masuk,
-// melacak request yang masih menggantung (Network domain), dan pulang
-// setelah quiet_ms tanpa request aktif. Timeout = error berkonteks
-// jumlah request yang masih menggantung.
+// wait_for_network_idle waits for the network to go quiet: it pumps
+// incoming events, tracks still-hanging requests (Network domain),
+// and returns after quiet_ms with no active request. A timeout is an
+// error carrying the count (and URLs) of hanging requests.
 pub fn (mut p Page) wait_for_network_idle(quiet_ms int) ! {
 	mut b := p.browser
 	timeout := b.call_timeout_ms
@@ -494,16 +502,16 @@ pub fn (mut p Page) wait_for_network_idle(quiet_ms int) ! {
 	for _, e in b.net_pending {
 		urls << e.url
 	}
-	return error('timeout network idle setelah ${timeout}ms (${b.inflight.len} request masih menggantung: ${urls.join(', ')})')
+	return error('timeout network idle after ${timeout}ms (${b.inflight.len} requests still hanging: ${urls.join(', ')})')
 }
 
-// close menutup halaman ini saja (Target.closeTarget untuk Lightpanda).
-// Backend Chromium memakai koneksi page-scoped: menutup halaman berarti
-// menutup browser — error jelas, pakai browser.close().
+// close closes just this page (Target.closeTarget on Lightpanda).
+// The Chromium backend uses a page-scoped connection: closing the page
+// means closing the browser — a clear error; use browser.close().
 pub fn (mut p Page) close() ! {
 	mut b := p.browser
 	if b.backend == .chromium {
-		return error('page.close belum didukung backend chromium (koneksi page-scoped); pakai browser.close()')
+		return error('page.close not supported on chromium backend (page-scoped connection); use browser.close()')
 	}
 	if p.target_id == '' {
 		return
@@ -522,12 +530,12 @@ pub fn (mut p Page) close() ! {
 	p.target_id = ''
 }
 
-// emulate_color_scheme menetapkan skema warna teremulasi
-// (Emulation.setEmulatedMedia prefers-color-scheme). Backend tanpa
-// domain Emulation menghasilkan error capability yang jelas.
+// emulate_color_scheme sets the emulated color scheme
+// (Emulation.setEmulatedMedia prefers-color-scheme). Backends without
+// the Emulation domain produce a clear capability error.
 pub fn (mut p Page) emulate_color_scheme(scheme string) ! {
 	if scheme != 'light' && scheme != 'dark' && scheme != 'no-preference' {
-		return error('skema warna tidak valid: ${scheme} (pakai light|dark|no-preference)')
+		return error('invalid color scheme: ${scheme} (use light|dark|no-preference)')
 	}
 	mut b := p.browser
 	mut feature := map[string]json2.Any{}
@@ -541,9 +549,18 @@ pub fn (mut p Page) emulate_color_scheme(scheme string) ! {
 	b.call_cdp('emulate', 'Emulation.setEmulatedMedia', params, p.session_id, b.call_timeout_ms)!
 }
 
-// wait_for_selector menunggu elemen muncul: polling evaluate `querySelector`
-// sampai timeout — dirakit dari pola yang tersedia di semua backend,
-// bukan bergantung pada satu domain event.
+// readable_text extracts the main-content text: the main/article
+// subtree (or body) without script/style/nav/header/footer/aside/form,
+// whitespace collapsed — for scraping and agent consumption. Unlike
+// text(), which reads the whole body as-is.
+pub fn (mut p Page) readable_text() !string {
+	s := p.evaluate_string("(()=>{const root=document.querySelector('main')||document.querySelector('article')||document.body;if(!root)return'';const c=root.cloneNode(true);c.querySelectorAll('script,style,noscript,nav,header,footer,aside,form').forEach(e=>e.remove());return (c.textContent||'').replace(/\\s+/g,' ').trim()})()")!
+	return s
+}
+
+// wait_for_selector waits for an element to appear: poll evaluate
+// `querySelector` until the timeout — assembled from patterns available
+// on every backend, not dependent on a single event domain.
 pub fn (mut p Page) wait_for_selector(selector string) ! {
 	timeout := p.browser.call_timeout_ms
 	expr := '!!document.querySelector(${js_string(selector)})'
@@ -556,5 +573,5 @@ pub fn (mut p Page) wait_for_selector(selector string) ! {
 		}
 		time.sleep(100 * time.millisecond)
 	}
-	return error('timeout menunggu selector ${selector} setelah ${timeout}ms')
+	return error('timeout waiting for selector ${selector} after ${timeout}ms')
 }

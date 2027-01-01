@@ -59,6 +59,7 @@ jobs:
           v -cc clang -d use_bundled_libgc -o /tmp/vpanda-helper helper
           v -cc clang -d use_bundled_libgc -o /tmp/measure examples/measure
           v -cc clang -d use_bundled_libgc -o /tmp/input_more examples/input_more
+          v -cc clang -d use_bundled_libgc -o /tmp/recover examples/recover
 
   lightpanda:
     needs: changes
@@ -87,6 +88,7 @@ jobs:
           v -cc clang -d use_bundled_libgc -o /tmp/vpanda-helper helper
           v -cc clang -d use_bundled_libgc -o /tmp/measure examples/measure
           v -cc clang -d use_bundled_libgc -o /tmp/input_more examples/input_more
+          v -cc clang -d use_bundled_libgc -o /tmp/recover examples/recover
       - name: Smoke + scraping + form (Lightpanda)
         run: |
           /tmp/m1_smoke | tee /tmp/m1.log; grep -q M1_SMOKE_OK /tmp/m1.log
@@ -104,6 +106,10 @@ jobs:
       - name: Input-more example (Lightpanda)
         run: |
           /tmp/input_more | tee /tmp/input-lp.log; grep -q 'INPUT_MORE_OK backend=lightpanda' /tmp/input-lp.log
+      - name: Recover example (Lightpanda, engine killed mid-session)
+        run: |
+          /tmp/recover | tee /tmp/recover-lp.log; grep -q 'RECOVER_OK backend=lightpanda' /tmp/recover-lp.log
+
       - name: Multipage example (Lightpanda)
         run: |
           /tmp/multipage | tee /tmp/multipage-lp.log; grep -q 'MULTIPAGE_OK' /tmp/multipage-lp.log
@@ -136,6 +142,7 @@ jobs:
           v -cc clang -d use_bundled_libgc -o /tmp/multipage examples/multipage
           v -cc clang -d use_bundled_libgc -o /tmp/measure examples/measure
           v -cc clang -d use_bundled_libgc -o /tmp/input_more examples/input_more
+          v -cc clang -d use_bundled_libgc -o /tmp/recover examples/recover
       - name: Cross-backend example (Chromium)
         run: |
           VPANDA_BACKEND=chromium /tmp/cross_backend | tee /tmp/cross-ch.log; grep -q 'CROSS_OK backend=chromium' /tmp/cross-ch.log
@@ -151,6 +158,10 @@ jobs:
       - name: Input-more example (Chromium, native mouse + keyboard)
         run: |
           VPANDA_BACKEND=chromium /tmp/input_more | tee /tmp/input-ch.log; grep -q 'INPUT_MORE_OK backend=chromium' /tmp/input-ch.log
+      - name: Recover example (Chromium, engine killed mid-session)
+        run: |
+          VPANDA_BACKEND=chromium /tmp/recover | tee /tmp/recover-ch.log; grep -q 'RECOVER_OK backend=chromium' /tmp/recover-ch.log
+
       - name: Multipage example (Chromium, documented skip)
         run: |
           VPANDA_BACKEND=chromium /tmp/multipage | tee /tmp/multipage-ch.log; grep -q 'MULTIPAGE_SKIPPED backend=chromium' /tmp/multipage-ch.log
