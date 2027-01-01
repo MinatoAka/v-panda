@@ -1,0 +1,12 @@
+name: Setup V (prebuilt)
+description: Installs the pinned prebuilt V 0.5.3 (same version as the development device) instead of building V from source.
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        curl -L https://github.com/vlang/v/releases/download/0.5.3/v_linux.zip -o /tmp/v.zip
+        sudo unzip -q /tmp/v.zip -d /tmp
+        echo "/tmp/v" >> "$GITHUB_PATH"
+        v version

@@ -4,33 +4,51 @@ on:
   push:
   pull_request:
 
+# A newer push on the same ref supersedes a still-running CI.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LP_VERSION: '1.0.11'
+
 jobs:
-  ci:
+  # Path gate: docs/text-only changes skip the heavy engine runs.
+  # Tag pushes always run everything (release verification).
+  changes:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    env:
-      LP_VERSION: '1.0.11'
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
     steps:
       - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            code:
+              - 'vpanda/**'
+              - 'helper/**'
+              - 'examples/**'
+              - '.github/workflows/**'
+              - '.github/actions/**'
+              - 'v.mod'
 
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
       - name: Install deps
-        run: sudo apt-get update && sudo apt-get install -y clang make libgc-dev tcc git
-
-      - name: Build V from source
-        run: |
-          git clone --depth=1 https://github.com/vlang/v "$RUNNER_TEMP/v-src"
-          make -C "$RUNNER_TEMP/v-src"
-          echo "$RUNNER_TEMP/v-src" >> "$GITHUB_PATH"
-
+        run: sudo apt-get update && sudo apt-get install -y clang unzip
+      - uses: ./.github/actions/setup-v
       - name: Unit tests
         run: v -cc clang -d use_bundled_libgc test ./vpanda
-
       - name: Check generated API docs are in sync
         run: |
           v -cc clang -d use_bundled_libgc run docs/generate_docs.v
           git diff --exit-code -- docs/api.md
-
-      - name: Build examples
+      - name: Build examples (compile gate)
         run: |
           v -cc clang -d use_bundled_libgc -o /tmp/m1_smoke examples/m1_smoke
           v -cc clang -d use_bundled_libgc -o /tmp/scraping examples/scraping
@@ -42,71 +60,97 @@ jobs:
           v -cc clang -d use_bundled_libgc -o /tmp/measure examples/measure
           v -cc clang -d use_bundled_libgc -o /tmp/input_more examples/input_more
 
+  lightpanda:
+    needs: changes
+    if: github.ref_type == 'tag' || needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install deps
+        run: sudo apt-get update && sudo apt-get install -y clang unzip
+      - uses: ./.github/actions/setup-v
       - name: Install pinned Lightpanda
         run: |
           curl -L -o /tmp/lightpanda "https://github.com/lightpanda-io/browser/releases/download/${LP_VERSION}/lightpanda-x86_64-linux"
           chmod +x /tmp/lightpanda
           sudo install -m 0755 /tmp/lightpanda /usr/local/bin/lightpanda
           lightpanda version
-
+      - name: Build examples
+        run: |
+          v -cc clang -d use_bundled_libgc -o /tmp/m1_smoke examples/m1_smoke
+          v -cc clang -d use_bundled_libgc -o /tmp/scraping examples/scraping
+          v -cc clang -d use_bundled_libgc -o /tmp/form_submit examples/form_submit
+          v -cc clang -d use_bundled_libgc -o /tmp/cross_backend examples/cross_backend
+          v -cc clang -d use_bundled_libgc -o /tmp/screenshot examples/screenshot
+          v -cc clang -d use_bundled_libgc -o /tmp/multipage examples/multipage
+          v -cc clang -d use_bundled_libgc -o /tmp/vpanda-helper helper
+          v -cc clang -d use_bundled_libgc -o /tmp/measure examples/measure
+          v -cc clang -d use_bundled_libgc -o /tmp/input_more examples/input_more
       - name: Smoke + scraping + form (Lightpanda)
         run: |
           /tmp/m1_smoke | tee /tmp/m1.log; grep -q M1_SMOKE_OK /tmp/m1.log
           /tmp/scraping | tee /tmp/scraping.log; grep -q SCRAPING_OK /tmp/scraping.log
           /tmp/form_submit | tee /tmp/form.log; grep -q FORM_OK /tmp/form.log
-
       - name: Cross-backend example (Lightpanda)
         run: |
           VPANDA_BACKEND=lightpanda /tmp/cross_backend | tee /tmp/cross-lp.log; grep -q 'CROSS_OK backend=lightpanda' /tmp/cross-lp.log
-
       - name: Screenshot example (Lightpanda)
         run: |
           VPANDA_SCREENSHOT_PATH=/tmp/shot-lp.png /tmp/screenshot | tee /tmp/shot-lp.log; grep -q 'SCREENSHOT_OK backend=lightpanda' /tmp/shot-lp.log
-
       - name: Measure launch + RSS (Lightpanda)
         run: |
           /tmp/measure | tee /tmp/measure-lp.log; grep -q 'MEASURE_OK backend=lightpanda' /tmp/measure-lp.log
-
       - name: Input-more example (Lightpanda)
         run: |
           /tmp/input_more | tee /tmp/input-lp.log; grep -q 'INPUT_MORE_OK backend=lightpanda' /tmp/input-lp.log
-
       - name: Multipage example (Lightpanda)
         run: |
           /tmp/multipage | tee /tmp/multipage-lp.log; grep -q 'MULTIPAGE_OK' /tmp/multipage-lp.log
-
       - name: Helper stdio smoke (Lightpanda)
         run: |
           printf '%s\n' '{"id":1,"op":"launch"}' '{"id":2,"op":"new_page"}' '{"id":3,"op":"goto","page":1,"url":"https://example.com"}' '{"id":4,"op":"evaluate_any","page":1,"expr":"document.title"}' '{"id":5,"op":"wait_for_network_idle","page":1,"quiet_ms":300}' '{"id":6,"op":"network_log"}' '{"id":7,"op":"close"}' | /tmp/vpanda-helper | tee /tmp/helper.log
           grep -q '"result":"Example Domain"' /tmp/helper.log
           grep -q '"ok":true' /tmp/helper.log
 
+  chromium:
+    needs: changes
+    if: github.ref_type == 'tag' || needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install deps
+        run: sudo apt-get update && sudo apt-get install -y clang unzip
+      - uses: ./.github/actions/setup-v
       - name: Install Chrome
         run: |
           curl -L -o /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
           sudo apt-get install -y /tmp/chrome.deb
           google-chrome --version
-
+      - name: Build examples
+        run: |
+          v -cc clang -d use_bundled_libgc -o /tmp/form_submit examples/form_submit
+          v -cc clang -d use_bundled_libgc -o /tmp/cross_backend examples/cross_backend
+          v -cc clang -d use_bundled_libgc -o /tmp/screenshot examples/screenshot
+          v -cc clang -d use_bundled_libgc -o /tmp/multipage examples/multipage
+          v -cc clang -d use_bundled_libgc -o /tmp/measure examples/measure
+          v -cc clang -d use_bundled_libgc -o /tmp/input_more examples/input_more
       - name: Cross-backend example (Chromium)
         run: |
           VPANDA_BACKEND=chromium /tmp/cross_backend | tee /tmp/cross-ch.log; grep -q 'CROSS_OK backend=chromium' /tmp/cross-ch.log
-
       - name: Screenshot example (Chromium)
         run: |
           VPANDA_BACKEND=chromium VPANDA_SCREENSHOT_PATH=/tmp/shot-ch.png /tmp/screenshot | tee /tmp/shot-ch.log; grep -q 'SCREENSHOT_OK backend=chromium' /tmp/shot-ch.log
-
-      - name: Form example (Chromium, native Input path)
-        run: |
-          VPANDA_BACKEND=chromium /tmp/form_submit | tee /tmp/form-ch.log; grep -q 'FORM_OK' /tmp/form-ch.log; grep -q 'BACKEND: chromium' /tmp/form-ch.log
-
       - name: Measure launch + RSS (Chromium)
         run: |
           VPANDA_BACKEND=chromium /tmp/measure | tee /tmp/measure-ch.log; grep -q 'MEASURE_OK backend=chromium' /tmp/measure-ch.log
-
+      - name: Form example (Chromium, native Input path)
+        run: |
+          VPANDA_BACKEND=chromium /tmp/form_submit | tee /tmp/form-ch.log; grep -q 'FORM_OK' /tmp/form-ch.log; grep -q 'BACKEND: chromium' /tmp/form-ch.log
       - name: Input-more example (Chromium, native mouse + keyboard)
         run: |
           VPANDA_BACKEND=chromium /tmp/input_more | tee /tmp/input-ch.log; grep -q 'INPUT_MORE_OK backend=chromium' /tmp/input-ch.log
-
       - name: Multipage example (Chromium, documented skip)
         run: |
           VPANDA_BACKEND=chromium /tmp/multipage | tee /tmp/multipage-ch.log; grep -q 'MULTIPAGE_SKIPPED backend=chromium' /tmp/multipage-ch.log
