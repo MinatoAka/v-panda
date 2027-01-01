@@ -26,6 +26,11 @@ CI fails when it drifts.
   sessions on Lightpanda (`Page.close`; Chromium reports a clear
   unsupported error), and a stdio JSON helper (`helper/`) so non-V
   agent tools can consume the library without writing a CDP wrapper.
+- Measured on the development phone (Termux/arm64, `examples/measure`):
+  Lightpanda launches in ~0.23 s at ~9 MB RSS (~22 MB after navigating
+  to example.com); Chromium 159 launches in 1.8–2.7 s at ~178 MB RSS
+  main-process only. Numbers recorded in the README; CI runs the
+  measurement on both backends.
 - Fix: capability probing no longer probes `Input` via `.enable`
   (CDP has no such command on either backend); Input support comes
   from the backend declaration, enabling the native Chromium input

@@ -39,6 +39,7 @@ jobs:
           v -cc clang -d use_bundled_libgc -o /tmp/screenshot examples/screenshot
           v -cc clang -d use_bundled_libgc -o /tmp/multipage examples/multipage
           v -cc clang -d use_bundled_libgc -o /tmp/vpanda-helper helper
+          v -cc clang -d use_bundled_libgc -o /tmp/measure examples/measure
 
       - name: Install pinned Lightpanda
         run: |
@@ -60,6 +61,10 @@ jobs:
       - name: Screenshot example (Lightpanda)
         run: |
           VPANDA_SCREENSHOT_PATH=/tmp/shot-lp.png /tmp/screenshot | tee /tmp/shot-lp.log; grep -q 'SCREENSHOT_OK backend=lightpanda' /tmp/shot-lp.log
+
+      - name: Measure launch + RSS (Lightpanda)
+        run: |
+          /tmp/measure | tee /tmp/measure-lp.log; grep -q 'MEASURE_OK backend=lightpanda' /tmp/measure-lp.log
 
       - name: Multipage example (Lightpanda)
         run: |
@@ -88,6 +93,10 @@ jobs:
       - name: Form example (Chromium, native Input path)
         run: |
           VPANDA_BACKEND=chromium /tmp/form_submit | tee /tmp/form-ch.log; grep -q 'FORM_OK' /tmp/form-ch.log; grep -q 'BACKEND: chromium' /tmp/form-ch.log
+
+      - name: Measure launch + RSS (Chromium)
+        run: |
+          VPANDA_BACKEND=chromium /tmp/measure | tee /tmp/measure-ch.log; grep -q 'MEASURE_OK backend=chromium' /tmp/measure-ch.log
 
       - name: Multipage example (Chromium, documented skip)
         run: |

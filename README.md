@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/MinatoAka/v-panda/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/MinatoAka/v-panda/ci.yml?branch=main"></a>
   <img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue.svg">
-  <img alt="Version: 0.1.1" src="https://img.shields.io/badge/Version-0.1.1-blueviolet">
+  <img alt="Version: 0.2.1" src="https://img.shields.io/badge/Version-0.2.1-blueviolet">
   <img alt="Engine: Lightpanda via CDP" src="https://img.shields.io/badge/Engine-Lightpanda%20via%20CDP-lightgrey">
 </p>
 
@@ -90,6 +90,21 @@ Chromium backend (where available, pixel-accurate screenshots):
 - **Upper layer:** typed `evaluate_any`, `wait_for_function`, network
   idle + log, multi-page sessions (Lightpanda), and a stdio JSON
   helper (`helper/`) for non-V agent tools.
+
+## Measured performance (this device)
+
+Measured 2027-01-01 on the development phone (Termux/arm64) with
+`examples/measure`, loading `https://example.com`:
+
+| Backend | Launch | New page | Engine RSS (main process) |
+|---|---|---|---|
+| Lightpanda | ~0.23 s | ~0.08 s | ~9 MB at launch, ~22 MB after navigation |
+| Chromium 159 | 1.8–2.7 s | ~0.6–0.7 s | ~178 MB at launch, ~189 MB after navigation |
+
+Lightpanda is a single process; Chromium's figure excludes its
+child/renderer processes, so its real footprint is higher. These are
+observations on this device, not benchmarks — re-measure with
+`examples/measure` on yours.
 
 ## Examples & tests
 
