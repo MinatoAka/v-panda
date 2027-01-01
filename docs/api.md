@@ -169,6 +169,21 @@ target_id  string // diisi untuk backend Lightpanda (close per halaman)
 }
 ```
 
+#### `pub struct ElementHandle`
+
+ElementHandle adalah pegangan ke elemen pertama yang cocok dengan
+selektor, di halaman tertentu. Disimpan sebagai selektor (bukan node
+id CDP) supaya portabel antar-backend: tiap operasi me-query ulang
+elemennya lewat jalur evaluate/Input yang berlaku saat itu.
+
+```v
+pub struct ElementHandle {
+pub mut:
+page     &Page
+selector string
+}
+```
+
 #### `pub fn (mut p Page) evaluate_any(expression string) !json2.Any`
 
 evaluate_any menjalankan ekspresi dan mengembalikan result.value
@@ -203,6 +218,39 @@ atau '' bila tidak ada. Jalur evaluate menggantikan domain DOM parsial.
 #### `pub fn (mut p Page) query_selector_all(selector string) ![]string`
 
 query_selector_all mengembalikan outerHTML semua elemen yang cocok.
+
+#### `pub fn (mut p Page) query_handle(selector string) !&ElementHandle`
+
+query_handle mengembalikan ElementHandle untuk selektor ini setelah
+memverifikasi elemennya ada saat ini; selektor tak cocok = error jelas.
+
+#### `pub fn (mut h ElementHandle) click() !`
+
+click pada elemen pegangan ini (rute mengikuti capability halaman).
+
+#### `pub fn (mut h ElementHandle) type_text(text string) !`
+
+type_text mengisi elemen pegangan ini (rute mengikuti capability).
+
+#### `pub fn (mut h ElementHandle) text() !string`
+
+text mengembalikan textContent elemen pegangan ini, dipangkas.
+Elemen yang sudah hilang dari DOM menghasilkan error jelas.
+
+#### `pub fn (mut p Page) press_key(key string) !`
+
+press_key menekan satu tombol (keydown+keyup): Input.dispatchKeyEvent
+bila didukung, selain itu KeyboardEvent sintetis ke elemen aktif.
+
+#### `pub fn (mut p Page) mouse_move(x f64, y f64) !`
+
+mouse_move menggerakkan pointer mouse tepercaya ke koordinat halaman.
+Hanya backend dengan domain Input; selain itu error capability jelas.
+
+#### `pub fn (mut p Page) mouse_click(x f64, y f64) !`
+
+mouse_click mengklik kiri di koordinat halaman: move + press + release
+lewat domain Input (event tepercaya). Backend tanpa Input = error jelas.
 
 #### `pub fn (mut p Page) set_content(html string) !`
 

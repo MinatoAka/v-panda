@@ -40,6 +40,16 @@ fn req_int(m map[string]json2.Any, key string) int {
 	}
 }
 
+fn req_num(m map[string]json2.Any, key string) f64 {
+	v := m[key] or { json2.null }
+	return match v {
+		int { f64(v) }
+		i64 { f64(v) }
+		f64 { v }
+		else { 0.0 }
+	}
+}
+
 fn any_str(v json2.Any) string {
 	return match v {
 		string { v }
@@ -125,6 +135,26 @@ fn (mut h Helper) handle(req map[string]json2.Any) !json2.Any {
 		'wait_for_function' {
 			mut p := h.page_of(req)!
 			p.wait_for_function(req_str(req, 'expr'))!
+			return json2.null
+		}
+		'element_text' {
+			mut p := h.page_of(req)!
+			mut handle := p.query_handle(req_str(req, 'selector'))!
+			return json2.Any(handle.text()!)
+		}
+		'press_key' {
+			mut p := h.page_of(req)!
+			p.press_key(req_str(req, 'key'))!
+			return json2.null
+		}
+		'mouse_move' {
+			mut p := h.page_of(req)!
+			p.mouse_move(req_num(req, 'x'), req_num(req, 'y'))!
+			return json2.null
+		}
+		'mouse_click' {
+			mut p := h.page_of(req)!
+			p.mouse_click(req_num(req, 'x'), req_num(req, 'y'))!
 			return json2.null
 		}
 		'emulate_color_scheme' {

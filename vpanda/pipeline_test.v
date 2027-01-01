@@ -145,6 +145,10 @@ fn test_route_selection_per_backend() {
 	assert route_for(lp, 'text') == .evaluate
 	assert route_for(lp, 'wait_for_selector') == .evaluate
 	assert route_for(ch, 'wait_for_selector') == .evaluate
+	assert route_for(lp, 'keyboard') == .evaluate
+	assert route_for(ch, 'keyboard') == .native
+	assert route_for(lp, 'mouse') == .unsupported
+	assert route_for(ch, 'mouse') == .native
 	// input: native hanya bila domain Input ada, selain itu evaluate
 	assert route_for(lp, 'click') == .evaluate
 	assert route_for(ch, 'click') == .native

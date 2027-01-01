@@ -64,6 +64,14 @@ fn stable_titles() map[string]bool {
 		'pub fn (mut p Page) wait_for_function(expression string) !':     true
 		'pub fn (mut p Page) wait_for_network_idle(quiet_ms int) !':      true
 		'pub fn (mut p Page) emulate_color_scheme(scheme string) !':      true
+		'pub struct ElementHandle':                                       true
+		'pub fn (mut p Page) query_handle(selector string) !&ElementHandle': true
+		'pub fn (mut h ElementHandle) click() !':                         true
+		'pub fn (mut h ElementHandle) type_text(text string) !':          true
+		'pub fn (mut h ElementHandle) text() !string':                    true
+		'pub fn (mut p Page) press_key(key string) !':                    true
+		'pub fn (mut p Page) mouse_move(x f64, y f64) !':                 true
+		'pub fn (mut p Page) mouse_click(x f64, y f64) !':                true
 		'pub fn (mut p Page) close() !':                                  true
 	}
 }

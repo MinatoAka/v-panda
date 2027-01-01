@@ -38,6 +38,11 @@ CI fails when it drifts.
   capability error on Lightpanda). Verified end-to-end through the
   stdio helper with a builder-style extraction flow (structured
   evaluate, network idle/log, screenshot) against a live site.
+- `ElementHandle` (selector-backed) with `click`/`type_text`/`text`,
+  `press_key` keyboard input, and trusted `mouse_move`/`mouse_click`
+  where the backend supports `Input` (clear capability error
+  otherwise); verified live on Lightpanda (evaluate paths) and Termux
+  Chromium (native paths) via `examples/input_more`.
 - Fix: capability probing no longer probes `Input` via `.enable`
   (CDP has no such command on either backend); Input support comes
   from the backend declaration, enabling the native Chromium input

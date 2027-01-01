@@ -17,6 +17,16 @@ pub mut:
 	target_id  string // diisi untuk backend Lightpanda (close per halaman)
 }
 
+// ElementHandle adalah pegangan ke elemen pertama yang cocok dengan
+// selektor, di halaman tertentu. Disimpan sebagai selektor (bukan node
+// id CDP) supaya portabel antar-backend: tiap operasi me-query ulang
+// elemennya lewat jalur evaluate/Input yang berlaku saat itu.
+pub struct ElementHandle {
+pub mut:
+	page     &Page
+	selector string
+}
+
 fn (mut p Page) evaluate_frame(expression string) !Frame {
 	mut b := p.browser
 	params := json2.Any(map[string]json2.Any{
@@ -202,6 +212,126 @@ fn float_of(v json2.Any) f64 {
 		i64 { f64(v) }
 		else { 0.0 }
 	}
+}
+
+// query_handle mengembalikan ElementHandle untuk selektor ini setelah
+// memverifikasi elemennya ada saat ini; selektor tak cocok = error jelas.
+pub fn (mut p Page) query_handle(selector string) !&ElementHandle {
+	exists := p.evaluate_string("!!document.querySelector(${js_string(selector)})")!
+	if exists != 'true' {
+		return error('elemen tidak ditemukan untuk query_handle: ${selector}')
+	}
+	return &ElementHandle{
+		page:     p
+		selector: selector
+	}
+}
+
+// click pada elemen pegangan ini (rute mengikuti capability halaman).
+pub fn (mut h ElementHandle) click() ! {
+	mut p := h.page
+	p.click(h.selector)!
+}
+
+// type_text mengisi elemen pegangan ini (rute mengikuti capability).
+pub fn (mut h ElementHandle) type_text(text string) ! {
+	mut p := h.page
+	p.type_text(h.selector, text)!
+}
+
+// text mengembalikan textContent elemen pegangan ini, dipangkas.
+// Elemen yang sudah hilang dari DOM menghasilkan error jelas.
+pub fn (mut h ElementHandle) text() !string {
+	mut p := h.page
+	s := p.evaluate_string("(()=>{const e=document.querySelector(${js_string(h.selector)});return e?(e.textContent||''):null})()")!
+	if s == 'null' {
+		return error('elemen tidak ditemukan untuk text: ${h.selector}')
+	}
+	return s.trim_space()
+}
+
+fn key_code(key string) int {
+	return match key {
+		'Backspace' { 8 }
+		'Tab' { 9 }
+		'Enter' { 13 }
+		'Escape' { 27 }
+		' ' { 32 }
+		'ArrowLeft' { 37 }
+		'ArrowUp' { 38 }
+		'ArrowRight' { 39 }
+		'ArrowDown' { 40 }
+		'Delete' { 46 }
+		else {
+			if key.len == 1 {
+				return int(key[0])
+			}
+			return 0
+		}
+	}
+}
+
+// press_key menekan satu tombol (keydown+keyup): Input.dispatchKeyEvent
+// bila didukung, selain itu KeyboardEvent sintetis ke elemen aktif.
+pub fn (mut p Page) press_key(key string) ! {
+	mut b := p.browser
+	route := route_for(b.pipeline.capability, 'keyboard')
+	if route == .unsupported {
+		return error('keyboard tidak didukung backend ${b.pipeline.backend_name} (capability)')
+	}
+	if route == .native {
+		for typ in ['keyDown', 'keyUp'] {
+			b.call_cdp('keyboard', 'Input.dispatchKeyEvent', json2.Any(map[string]json2.Any{
+				'type':                typ
+				'key':                 key
+				'windowsVirtualKeyCode': key_code(key)
+			}), p.session_id, b.call_timeout_ms)!
+		}
+		return
+	}
+	js := "(()=>{const t=document.activeElement||document.body;if(!t)return false;t.dispatchEvent(new KeyboardEvent('keydown',{key:${js_string(key)},bubbles:true}));t.dispatchEvent(new KeyboardEvent('keyup',{key:${js_string(key)},bubbles:true}));return true})()"
+	ok := p.evaluate_string(js)!
+	if ok != 'true' {
+		return error('press_key gagal: tidak ada elemen aktif')
+	}
+}
+
+// mouse_move menggerakkan pointer mouse tepercaya ke koordinat halaman.
+// Hanya backend dengan domain Input; selain itu error capability jelas.
+pub fn (mut p Page) mouse_move(x f64, y f64) ! {
+	mut b := p.browser
+	if route_for(b.pipeline.capability, 'mouse') != .native {
+		return error('mouse tidak didukung backend ${b.pipeline.backend_name} (capability)')
+	}
+	b.call_cdp('mouse', 'Input.dispatchMouseEvent', json2.Any(map[string]json2.Any{
+		'type': 'mouseMoved'
+		'x':    x
+		'y':    y
+	}), p.session_id, b.call_timeout_ms)!
+}
+
+// mouse_click mengklik kiri di koordinat halaman: move + press + release
+// lewat domain Input (event tepercaya). Backend tanpa Input = error jelas.
+pub fn (mut p Page) mouse_click(x f64, y f64) ! {
+	mut b := p.browser
+	if route_for(b.pipeline.capability, 'mouse') != .native {
+		return error('mouse tidak didukung backend ${b.pipeline.backend_name} (capability)')
+	}
+	p.mouse_move(x, y)!
+	b.call_cdp('mouse', 'Input.dispatchMouseEvent', json2.Any(map[string]json2.Any{
+		'type':       'mousePressed'
+		'x':          x
+		'y':          y
+		'button':     'left'
+		'clickCount': 1
+	}), p.session_id, b.call_timeout_ms)!
+	b.call_cdp('mouse', 'Input.dispatchMouseEvent', json2.Any(map[string]json2.Any{
+		'type':       'mouseReleased'
+		'x':          x
+		'y':          y
+		'button':     'left'
+		'clickCount': 1
+	}), p.session_id, b.call_timeout_ms)!
 }
 
 // set_content mengganti dokumen halaman dengan HTML yang diberikan

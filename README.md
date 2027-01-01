@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/MinatoAka/v-panda/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/MinatoAka/v-panda/ci.yml?branch=main"></a>
   <img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue.svg">
-  <img alt="Version: 0.2.3" src="https://img.shields.io/badge/Version-0.2.3-blueviolet">
+  <img alt="Version: 0.3.0" src="https://img.shields.io/badge/Version-0.3.0-blueviolet">
   <img alt="Engine: Lightpanda via CDP" src="https://img.shields.io/badge/Engine-Lightpanda%20via%20CDP-lightgrey">
 </p>
 
@@ -88,8 +88,10 @@ Chromium backend (where available, pixel-accurate screenshots):
 - **Deterministic lifecycle:** on-demand spawn, explicit timeouts,
   `close()` terminates target, socket, and process.
 - **Upper layer:** typed `evaluate_any`, `wait_for_function`, network
-  idle + log, multi-page sessions (Lightpanda), and a stdio JSON
-  helper (`helper/`) for non-V agent tools.
+  idle + log, multi-page sessions (Lightpanda), selector-backed
+  `ElementHandle`s, keyboard (`press_key`) and trusted mouse where the
+  backend supports `Input`, and a stdio JSON helper (`helper/`) for
+  non-V agent tools.
 
 ## Measured performance (this device)
 
@@ -117,6 +119,7 @@ v test ./vpanda
 v -o /tmp/smoke examples/m1_smoke && /tmp/smoke             # example.com basics
 v -o /tmp/scrape examples/scraping && /tmp/scrape           # live-site scraping
 v -o /tmp/form examples/form_submit && /tmp/form            # fill + submit, DOM-verified
+v -o /tmp/input_more examples/input_more && /tmp/input_more # handles, keyboard, mouse
 VPANDA_BACKEND=chromium /tmp/cross_backend                  # same checks, Chromium
 /tmp/multipage                                              # two pages at once (Lightpanda)
 printf '%s\n' '{"id":1,"op":"launch"}' '{"id":2,"op":"close"}' | /tmp/vpanda-helper  # stdio helper smoke
@@ -138,7 +141,7 @@ On Termux/proot with a locally built V (no bundled `libgc.a`), pass
 - Lightpanda CDP coverage is incomplete (`Input`, `PDF`, `Emulation`,
   parts of `DOM`); synthetic JS events are not trusted input.
 - Multi-page sessions are Lightpanda-only for now (Chromium connections
-  are page-scoped); no `ElementHandle` type yet.
+  are page-scoped); handles are selector-backed, not live CDP node ids.
 
 ## License
 

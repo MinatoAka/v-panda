@@ -40,6 +40,7 @@ jobs:
           v -cc clang -d use_bundled_libgc -o /tmp/multipage examples/multipage
           v -cc clang -d use_bundled_libgc -o /tmp/vpanda-helper helper
           v -cc clang -d use_bundled_libgc -o /tmp/measure examples/measure
+          v -cc clang -d use_bundled_libgc -o /tmp/input_more examples/input_more
 
       - name: Install pinned Lightpanda
         run: |
@@ -65,6 +66,10 @@ jobs:
       - name: Measure launch + RSS (Lightpanda)
         run: |
           /tmp/measure | tee /tmp/measure-lp.log; grep -q 'MEASURE_OK backend=lightpanda' /tmp/measure-lp.log
+
+      - name: Input-more example (Lightpanda)
+        run: |
+          /tmp/input_more | tee /tmp/input-lp.log; grep -q 'INPUT_MORE_OK backend=lightpanda' /tmp/input-lp.log
 
       - name: Multipage example (Lightpanda)
         run: |
@@ -97,6 +102,10 @@ jobs:
       - name: Measure launch + RSS (Chromium)
         run: |
           VPANDA_BACKEND=chromium /tmp/measure | tee /tmp/measure-ch.log; grep -q 'MEASURE_OK backend=chromium' /tmp/measure-ch.log
+
+      - name: Input-more example (Chromium, native mouse + keyboard)
+        run: |
+          VPANDA_BACKEND=chromium /tmp/input_more | tee /tmp/input-ch.log; grep -q 'INPUT_MORE_OK backend=chromium' /tmp/input-ch.log
 
       - name: Multipage example (Chromium, documented skip)
         run: |

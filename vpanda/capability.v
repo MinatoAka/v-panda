@@ -111,6 +111,23 @@ pub fn route_for(cap Capability, facade_method string) Route {
 			}
 			return .unsupported
 		}
+		'keyboard' {
+			if cap.supports('Input') {
+				return .native
+			}
+			if cap.supports('Runtime') {
+				return .evaluate
+			}
+			return .unsupported
+		}
+		'mouse' {
+			// Mouse tepercaya hanya dari domain Input; event sintetis JS
+			// tidak dihitung sebagai dukungan mouse.
+			if cap.supports('Input') {
+				return .native
+			}
+			return .unsupported
+		}
 		'emulate' {
 			if cap.supports('Emulation') {
 				return .native
