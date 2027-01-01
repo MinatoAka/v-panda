@@ -184,6 +184,104 @@ pub fn (mut p Page) query_selector_all(selector string) ![]string {
 	return out
 }
 
+fn float_of(v json2.Any) f64 {
+	return match v {
+		f64 { v }
+		int { f64(v) }
+		i64 { f64(v) }
+		else { 0.0 }
+	}
+}
+
+// set_content mengganti dokumen halaman dengan HTML yang diberikan
+// (document.open/write/close via evaluate) — primitif untuk halaman
+// lokal/contoh tanpa dependensi jaringan.
+pub fn (mut p Page) set_content(html string) ! {
+	p.evaluate_string('document.open();document.write(${js_string(html)});document.close()')!
+}
+
+// element_center_js adalah ekspresi JS pusat bounding-box elemen (JSON).
+fn element_center_js(selector string) string {
+	return "(()=>{const e=document.querySelector(${js_string(selector)});if(!e)return null;const r=e.getBoundingClientRect();return JSON.stringify({x:r.x+r.width/2,y:r.y+r.height/2})})()"
+}
+
+// click mengklik elemen pertama yang cocok. Rute mengikuti capability:
+// domain Input yang mendukung memakai event mouse CDP tepercaya pada
+// pusat elemen; selain itu dispatch click via evaluate. Elemen absen
+// adalah error jelas, bukan klik kosong.
+pub fn (mut p Page) click(selector string) ! {
+	mut b := p.browser
+	route := route_for(b.pipeline.capability, 'click')
+	if route == .unsupported {
+		return error('click tidak didukung backend ${b.pipeline.backend_name} (capability)')
+	}
+	if route == .native {
+		raw := p.evaluate_string(element_center_js(selector))!
+		if raw == '' || raw == 'null' {
+			return error('elemen tidak ditemukan untuk click: ${selector}')
+		}
+		decoded := json2.decode[json2.Any](raw, json2.DecoderOptions{})!
+		if decoded is map[string]json2.Any {
+			cm := decoded.clone()
+			cx := float_of(any_at(cm, 'x'))
+			cy := float_of(any_at(cm, 'y'))
+			b.call_cdp('click', 'Input.dispatchMouseEvent', json2.Any(map[string]json2.Any{
+				'type': 'mouseMoved'
+				'x':    cx
+				'y':    cy
+			}), p.session_id, b.call_timeout_ms)!
+			b.call_cdp('click', 'Input.dispatchMouseEvent', json2.Any(map[string]json2.Any{
+				'type':       'mousePressed'
+				'x':          cx
+				'y':          cy
+				'button':     'left'
+				'clickCount': 1
+			}), p.session_id, b.call_timeout_ms)!
+			b.call_cdp('click', 'Input.dispatchMouseEvent', json2.Any(map[string]json2.Any{
+				'type':       'mouseReleased'
+				'x':          cx
+				'y':          cy
+				'button':     'left'
+				'clickCount': 1
+			}), p.session_id, b.call_timeout_ms)!
+			return
+		}
+		return error('elemen tidak ditemukan untuk click: ${selector}')
+	}
+	ok := p.evaluate_string("(()=>{const e=document.querySelector(${js_string(selector)});if(!e)return false;e.click();return true})()")!
+	if ok != 'true' {
+		return error('elemen tidak ditemukan untuk click: ${selector}')
+	}
+}
+
+// type_text mengisi nilai field input/textarea yang cocok dengan text:
+// fokus, lalu Input.insertText bila backend mendukungnya, selain itu
+// native value setter + event input/change via evaluate (menembus
+// binding framework yang hanya membaca event). Nilai akhir diverifikasi
+// dari DOM — beda dengan hasil berarti error.
+pub fn (mut p Page) type_text(selector string, text string) ! {
+	mut b := p.browser
+	route := route_for(b.pipeline.capability, 'type')
+	if route == .unsupported {
+		return error('type tidak didukung backend ${b.pipeline.backend_name} (capability)')
+	}
+	if route == .native {
+		focused := p.evaluate_string("(()=>{const e=document.querySelector(${js_string(selector)});if(!e)return false;e.focus();return true})()")!
+		if focused != 'true' {
+			return error('elemen tidak ditemukan untuk type: ${selector}')
+		}
+		b.call_cdp('type', 'Input.insertText', json2.Any(map[string]json2.Any{
+			'text': text,
+		}), p.session_id, b.call_timeout_ms)!
+		return
+	}
+	js := "(()=>{const e=document.querySelector(${js_string(selector)});if(!e)return false;e.focus();const proto=e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;const setter=Object.getOwnPropertyDescriptor(proto,'value').set;setter.call(e,${js_string(text)});e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return e.value===${js_string(text)}})()"
+	ok := p.evaluate_string(js)!
+	if ok != 'true' {
+		return error('type gagal terverifikasi dari DOM untuk: ${selector}')
+	}
+}
+
 // wait_for_selector menunggu elemen muncul: polling evaluate `querySelector`
 // sampai timeout — dirakit dari pola yang tersedia di semua backend,
 // bukan bergantung pada satu domain event.

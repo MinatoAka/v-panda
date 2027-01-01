@@ -14,7 +14,7 @@ Termux/ARM — on-demand spawn, deterministic `close()`, text-first,
 explicit timeouts, no extra runtime. Desktop/server Linux (with an
 optional Chromium backend) is secondary.
 
-## Status: M2 (core facade, verified against real sites)
+## Status: M3 (input, verified on a local form)
 
 Implemented and verified by execution:
 
@@ -41,6 +41,15 @@ Implemented and verified by execution:
   on quotes.toscrape.com extracted 10 `.quote` elements and 4404
   characters of page text in one 2079 ms run, exiting 0; the M1 smoke
   example still passes unchanged.
+- **M3 — input** (`vpanda/page.v`): `click` and `type_text` choose their
+  route from the backend capability — trusted `Input` domain events where
+  supported, otherwise evaluate dispatch (`el.click()`; native value
+  setter plus `input`/`change` events for controlled fields) — with the
+  outcome verified from the DOM and a clear error for a missing element.
+  `set_content` installs a local document via evaluate. Verified on a
+  self-contained form: typing `panda` reads back from the DOM
+  (`FIELD_VALUE: panda`) and the submit handler's `submitted:panda`
+  reads back after the click (`FORM_OK`, 471 ms for that run, exit 0).
 
 Verified on the development device (Termux/arm64, local Lightpanda
 binary): `examples/m1_smoke` navigates to `https://example.com`, reads
@@ -51,8 +60,7 @@ one measurement on this phone for one small page, not a benchmark claim;
 RAM has not been measured yet, so no RAM/lightweight number is stated
 anywhere in this project until one is measured on-device.
 
-Not yet implemented (later milestones, in order): `click`/`type`
-with evaluate fallback + native value setter (M3); best-effort screenshot,
+Not yet implemented (later milestones, in order): best-effort screenshot,
 runtime capability probing, cross-backend normalization against Chromium
 in CI, and the `v0.1.0` tag (M4). The capability table shipped today is
 the blueprint's initial declaration — M1/M4 probing replaces it with
@@ -87,9 +95,10 @@ title := page.evaluate_string('document.title')!
 page.wait_for_selector('.quote')!            // M2
 first := page.query_selector('.quote .text')!
 body := page.text()!
+page.type_text('#name', 'panda')!  // M3: Input domain if supported, else evaluate setter
+page.click('#go')!
 browser.close()!
-// target (M3+): page.click('#more')!, page.type('#name', 'panda')!,
-// page.screenshot('shot.png')!
+// target (M4): page.screenshot('shot.png')!
 ```
 
 ## Tests and smoke example
@@ -98,6 +107,7 @@ browser.close()!
 v test ./vpanda
 v -o /tmp/m1_smoke examples/m1_smoke && /tmp/m1_smoke       # against local lightpanda
 v -o /tmp/scraping examples/scraping && /tmp/scraping       # live-site scraping demo
+v -o /tmp/form_submit examples/form_submit && /tmp/form_submit  # local form: fill + submit
 ```
 
 On proot/Termux machines whose locally built V has no bundled `libgc.a`,
