@@ -47,7 +47,7 @@ backend           BackendKind = .lightpanda
 binary            string
 port              int
 timeout_ms        int = 30000
-launch_timeout_ms int = 10000
+launch_timeout_ms int = 30000
 // auto_download: bila binary Lightpanda lokal tak ditemukan, unduh
 // rilis terpin (checksum diverifikasi) ke cache_dir. force_download
 // memaksa jalur unduhan meski binary lokal ada (uji/refresh versi).
