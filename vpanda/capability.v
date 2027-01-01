@@ -70,7 +70,7 @@ pub enum Route {
 // Input bila tersedia, jatuh ke dispatch event via evaluate bila tidak.
 pub fn route_for(cap Capability, facade_method string) Route {
 	match facade_method {
-		'evaluate', 'query_selector', 'query_selector_all', 'content', 'text' {
+		'evaluate', 'query_selector', 'query_selector_all', 'content', 'text', 'wait_for_selector' {
 			if cap.supports('Runtime') {
 				return .evaluate
 			}

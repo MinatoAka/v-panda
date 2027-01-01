@@ -142,6 +142,9 @@ fn test_route_selection_per_backend() {
 	assert route_for(lp, 'query_selector') == .evaluate
 	assert route_for(ch, 'query_selector') == .evaluate
 	assert route_for(lp, 'content') == .evaluate
+	assert route_for(lp, 'text') == .evaluate
+	assert route_for(lp, 'wait_for_selector') == .evaluate
+	assert route_for(ch, 'wait_for_selector') == .evaluate
 	// input: native hanya bila domain Input ada, selain itu evaluate
 	assert route_for(lp, 'click') == .evaluate
 	assert route_for(ch, 'click') == .native

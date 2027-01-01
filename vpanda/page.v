@@ -43,10 +43,9 @@ fn remote_str(frame Frame, key string) string {
 	return str_of(any_at(remote_map(frame), key))
 }
 
-// evaluate_string menjalankan ekspresi dan mengembalikan result.value
-// sebagai string (nilai non-string diserialisasi JSON). Exception di
-// halaman menjadi error V berpesan exception-nya.
-pub fn (mut p Page) evaluate_string(expression string) !string {
+// evaluate_result_map menjalankan ekspresi dan mengembalikan RemoteObject
+// hasilnya; exception di halaman menjadi error V berpesan exception-nya.
+fn (mut p Page) evaluate_result_map(expression string) !map[string]json2.Any {
 	frame := p.evaluate_frame(expression)!
 	result := frame.result_value()
 	if result is map[string]json2.Any {
@@ -54,9 +53,16 @@ pub fn (mut p Page) evaluate_string(expression string) !string {
 		if 'exceptionDetails' in rm {
 			return error('exception saat evaluasi: ${exception_text(any_at(rm, 'exceptionDetails'))}')
 		}
-		return str_of(any_at(remote_map(frame), 'value'))
+		return remote_map(frame)
 	}
 	return error('hasil Runtime.evaluate bukan objek result')
+}
+
+// evaluate_string menjalankan ekspresi dan mengembalikan result.value
+// sebagai string (nilai non-string diserialisasi JSON).
+pub fn (mut p Page) evaluate_string(expression string) !string {
+	m := p.evaluate_result_map(expression)!
+	return str_of(any_at(m, 'value'))
 }
 
 fn exception_text(details json2.Any) string {
@@ -141,4 +147,57 @@ fn (mut p Page) load_done(url string) bool {
 // content mengembalikan HTML halaman saat ini (DOM serialisasi via evaluate).
 pub fn (mut p Page) content() !string {
 	return p.evaluate_string('document.documentElement.outerHTML')
+}
+
+// js_string mengutip string sebagai literal JS yang aman (JSON encoding
+// dipakai apa adanya — untuk selektor dan ekspresi buatan wrapper).
+fn js_string(s string) string {
+	return json2.encode(s, json2.EncoderOptions{})
+}
+
+// text mengembalikan teks halaman: textContent dari clone body tanpa
+// script/style/noscript, di-trim. Layout-free (bukan innerText) karena
+// engine tidak me-paint — teks yang dibaca mesin adalah jalur utama.
+pub fn (mut p Page) text() !string {
+	s := p.evaluate_string("(()=>{const b=document.body;if(!b)return'';const c=b.cloneNode(true);c.querySelectorAll('script,style,noscript').forEach(e=>e.remove());return c.textContent||''})()")!
+	return s.trim_space()
+}
+
+// query_selector mengembalikan outerHTML elemen pertama yang cocok,
+// atau '' bila tidak ada. Jalur evaluate menggantikan domain DOM parsial.
+pub fn (mut p Page) query_selector(selector string) !string {
+	expr := "(()=>{const e=document.querySelector(${js_string(selector)});return e?e.outerHTML:''})()"
+	return p.evaluate_string(expr)
+}
+
+// query_selector_all mengembalikan outerHTML semua elemen yang cocok.
+pub fn (mut p Page) query_selector_all(selector string) ![]string {
+	expr := "Array.from(document.querySelectorAll(${js_string(selector)})).map(e=>e.outerHTML)"
+	m := p.evaluate_result_map(expr)!
+	v := any_at(m, 'value')
+	mut out := []string{}
+	if v is []json2.Any {
+		for item in v {
+			out << str_of(item)
+		}
+	}
+	return out
+}
+
+// wait_for_selector menunggu elemen muncul: polling evaluate `querySelector`
+// sampai timeout — dirakit dari pola yang tersedia di semua backend,
+// bukan bergantung pada satu domain event.
+pub fn (mut p Page) wait_for_selector(selector string) ! {
+	timeout := p.browser.call_timeout_ms
+	expr := '!!document.querySelector(${js_string(selector)})'
+	deadline := time.now().unix_milli() + i64(timeout)
+	for time.now().unix_milli() < deadline {
+		if f := p.evaluate_frame(expr) {
+			if remote_str(f, 'value') == 'true' {
+				return
+			}
+		}
+		time.sleep(100 * time.millisecond)
+	}
+	return error('timeout menunggu selector ${selector} setelah ${timeout}ms')
 }

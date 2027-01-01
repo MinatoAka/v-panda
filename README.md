@@ -14,7 +14,7 @@ Termux/ARM — on-demand spawn, deterministic `close()`, text-first,
 explicit timeouts, no extra runtime. Desktop/server Linux (with an
 optional Chromium backend) is secondary.
 
-## Status: M1 (transport + target, verified against a real binary)
+## Status: M2 (core facade, verified against real sites)
 
 Implemented and verified by execution:
 
@@ -33,6 +33,14 @@ Implemented and verified by execution:
   (load event + `readyState` fallback scoped to the target URL), and
   deterministic shutdown (close target → close socket → SIGTERM/SIGKILL
   with reap).
+- **M2 — core facade via evaluate** (`vpanda/page.v`): `text()`
+  (layout-free `textContent` without script/style), `query_selector` /
+  `query_selector_all` (`outerHTML` via evaluate, covering Lightpanda's
+  partial DOM domain), and `wait_for_selector` (evaluate polling with an
+  explicit timeout). Verified against a live site: `examples/scraping`
+  on quotes.toscrape.com extracted 10 `.quote` elements and 4404
+  characters of page text in one 2079 ms run, exiting 0; the M1 smoke
+  example still passes unchanged.
 
 Verified on the development device (Termux/arm64, local Lightpanda
 binary): `examples/m1_smoke` navigates to `https://example.com`, reads
@@ -43,8 +51,7 @@ one measurement on this phone for one small page, not a benchmark claim;
 RAM has not been measured yet, so no RAM/lightweight number is stated
 anywhere in this project until one is measured on-device.
 
-Not yet implemented (later milestones, in order): selector/`text()`/
-`wait_for_selector` facade and a scraping example (M2); `click`/`type`
+Not yet implemented (later milestones, in order): `click`/`type`
 with evaluate fallback + native value setter (M3); best-effort screenshot,
 runtime capability probing, cross-backend normalization against Chromium
 in CI, and the `v0.1.0` tag (M4). The capability table shipped today is
@@ -77,16 +84,20 @@ mut page := browser.new_page()!
 page.goto('https://example.com')!
 html := page.content()!                  // M1: via Runtime.evaluate
 title := page.evaluate_string('document.title')!
+page.wait_for_selector('.quote')!            // M2
+first := page.query_selector('.quote .text')!
+body := page.text()!
 browser.close()!
-// target (M2+): page.click('#more')!, page.type('#name', 'panda')!,
-// page.wait_for_selector('.done')!, page.screenshot('shot.png')!
+// target (M3+): page.click('#more')!, page.type('#name', 'panda')!,
+// page.screenshot('shot.png')!
 ```
 
 ## Tests and smoke example
 
 ```sh
 v test ./vpanda
-v -o /tmp/m1_smoke examples/m1_smoke && /tmp/m1_smoke   # against local lightpanda
+v -o /tmp/m1_smoke examples/m1_smoke && /tmp/m1_smoke       # against local lightpanda
+v -o /tmp/scraping examples/scraping && /tmp/scraping       # live-site scraping demo
 ```
 
 On proot/Termux machines whose locally built V has no bundled `libgc.a`,
