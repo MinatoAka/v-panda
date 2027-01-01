@@ -60,6 +60,13 @@ cache_dir       string // '' → ~/.cache/vpanda
 // URL, and retry the failed call exactly once. Off means the death
 // error is surfaced as-is.
 auto_recover bool = true
+// Dialog handling: auto_dismiss_dialogs accepts/dismisses JS dialogs
+// (alert/confirm/prompt) as they open, with dialog_accept and
+// dialog_prompt_text for prompts. Off keeps dialogs queued for
+// manual Page.handle_dialog calls.
+auto_dismiss_dialogs bool
+dialog_accept        bool = true
+dialog_prompt_text   string
 }
 ```
 
@@ -83,6 +90,34 @@ headers         map[string]string
 set_cookie_names []string
 set_cookie_attrs []string
 timestamp       f64
+}
+```
+
+#### `pub struct DialogInfo`
+
+DialogInfo describes one queued JavaScript dialog (alert/confirm/prompt).
+
+```v
+pub struct DialogInfo {
+pub:
+session_id     string
+message        string
+dialog_type    string
+default_prompt string
+}
+```
+
+#### `pub struct InterceptedRequest`
+
+InterceptedRequest is one request paused by Fetch interception.
+
+```v
+pub struct InterceptedRequest {
+pub:
+request_id    string
+url           string
+method        string
+resource_type string
 }
 ```
 
@@ -111,6 +146,11 @@ pages       []&Page       // all created pages (for recovery)
 session_map map[string]string // old → new sessionId after relaunch
 recovering  bool
 closing     bool
+contexts    map[string]int // frameId → execution contextId (frame evaluate)
+ignore_ids  map[int]bool // response ids of fire-and-forget handles
+intercepted []InterceptedRequest
+pending_dialogs []DialogInfo
+intercept_auto_continue bool
 }
 ```
 
@@ -291,6 +331,19 @@ element.
 mouse_move moves the trusted mouse pointer to page coordinates.
 Only backends with the Input domain; otherwise a clear capability error.
 
+#### `pub fn (mut p Page) mouse_down(x f64, y f64, button string) !`
+
+mouse_down presses a mouse button at page coordinates (trusted event).
+
+#### `pub fn (mut p Page) mouse_up(x f64, y f64, button string) !`
+
+mouse_up releases a mouse button at page coordinates (trusted event).
+
+#### `pub fn (mut p Page) mouse_wheel(x f64, y f64, delta_x f64, delta_y f64) !`
+
+mouse_wheel dispatches a wheel event at page coordinates (trusted
+event): positive delta_y scrolls down, like Puppeteer's mouse.wheel.
+
 #### `pub fn (mut p Page) mouse_click(x f64, y f64) !`
 
 mouse_click left-clicks at page coordinates: move + press + release
@@ -318,18 +371,37 @@ native value setter + input/change events via evaluate (through
 framework bindings that only read events). The final value is
 verified from the DOM — a mismatch is an error.
 
-#### `pub fn (mut p Page) screenshot(path string) !int`
+#### `pub struct ScreenshotOptions`
 
 screenshot captures the page PNG and writes it to path, returning
 the byte count. Best-effort: a backend refusing Page.captureScreenshot
 produces a clear backend-contextual error — on Lightpanda the result
 is not pixel-accurate (the engine does not paint), on Chromium the
 capture is real.
+ScreenshotOptions tunes one capture. format is 'png' (default) or
+'jpeg' (quality 1-100 applies there); full_page captures beyond the
+viewport; has_clip captures the given CSS-pixel rectangle instead.
 
-#### `pub fn (mut p Page) screenshot_options(path string, full_page bool) !int`
+```v
+pub struct ScreenshotOptions {
+pub:
+format      string = 'png'
+quality     int = 0
+full_page   bool
+has_clip    bool
+clip_x      f64
+clip_y      f64
+clip_width  f64
+clip_height f64
+}
+```
 
-screenshot_options is screenshot with a fullPage toggle:
-captureBeyondViewport asks the engine for content beyond the viewport.
+#### `pub fn (mut p Page) screenshot(path string) !int`
+
+#### `pub fn (mut p Page) screenshot_options(path string, opts ScreenshotOptions) !int`
+
+screenshot_options is screenshot with options: format/quality,
+full-page capture, and an explicit clip rectangle.
 
 #### `pub fn (mut p Page) wait_for_function(expression string) !`
 
@@ -360,6 +432,137 @@ readable_text extracts the main-content text: the main/article
 subtree (or body) without script/style/nav/header/footer/aside/form,
 whitespace collapsed — for scraping and agent consumption. Unlike
 text(), which reads the whole body as-is.
+
+#### `pub struct FrameInfo`
+
+FrameInfo describes one frame in the page's frame tree.
+
+```v
+pub struct FrameInfo {
+pub:
+id        string
+url       string
+name      string
+parent_id string
+}
+```
+
+#### `pub fn (mut p Page) frames() ![]FrameInfo`
+
+frames returns the flattened frame tree of this page (root first).
+
+#### `pub fn (mut p Page) evaluate_any_in_frame(frame_id string, expression string) !json2.Any`
+
+evaluate_any_in_frame is evaluate_any scoped to a frame's execution
+context (see frames() for ids).
+
+#### `pub fn (mut p Page) evaluate_string_in_frame(frame_id string, expression string) !string`
+
+evaluate_string_in_frame is evaluate_string scoped to a frame.
+
+#### `pub struct Cookie`
+
+Cookie is one browser cookie as reported by Network.getCookies.
+
+```v
+pub struct Cookie {
+pub:
+name      string
+value     string
+domain    string
+path      string
+http_only bool
+secure    bool
+expires   f64
+}
+```
+
+#### `pub fn (mut p Page) cookies() ![]Cookie`
+
+cookies returns the cookies visible to the current page URL (empty
+page URL lists none). Backends without Network.getCookies surface a
+clear CDP error.
+
+#### `pub fn (mut p Page) set_cookie(name string, value string) !`
+
+set_cookie sets one cookie for the current page URL.
+
+#### `pub fn (mut p Page) clear_cookies() !`
+
+clear_cookies removes all browser cookies.
+
+#### `pub fn (mut p Page) local_storage() !map[string]string`
+
+local_storage returns the page origin's localStorage as a map
+(via evaluate — portable across backends).
+
+#### `pub fn (mut p Page) set_local_storage(key string, value string) !`
+
+set_local_storage writes one localStorage entry and verifies it by
+reading it back from the DOM.
+
+#### `pub fn (mut p Page) pending_dialog() !DialogInfo`
+
+pending_dialog returns the first queued JS dialog for this page
+(manual mode: auto_dismiss_dialogs off). Queued dialogs are also
+folded in from events stashed during calls/pumps.
+
+#### `pub fn (mut p Page) handle_dialog(accept bool) !`
+
+handle_dialog accepts or dismisses the first pending dialog on this
+page (manual mode). With auto_dismiss_dialogs on, dialogs are
+already answered in the pump/call loops and this errors accordingly.
+
+#### `pub fn (mut p Page) enable_interception(url_pattern string, auto_continue bool) !`
+
+enable_interception turns on Fetch-domain request interception for
+this page. With auto_continue, paused requests are continued the
+moment they are seen (inside the pump/call loops); without it they
+stay queued in intercepted_requests() until continue/abort is called.
+
+#### `pub fn (mut p Page) disable_interception() !`
+
+disable_interception turns Fetch interception off for this page.
+
+#### `pub fn (mut p Page) intercepted_requests() []InterceptedRequest`
+
+intercepted_requests returns the requests paused by interception so
+far (queued events are processed first).
+
+#### `pub fn (mut p Page) continue_request(request_id string) !`
+
+continue_request lets one paused request proceed to the network.
+
+#### `pub fn (mut p Page) abort_request(request_id string) !`
+
+abort_request blocks one paused request.
+
+#### `pub fn (mut p Page) set_file_input(selector string, paths []string) !`
+
+set_file_input assigns local files to a file input element via the
+DOM domain (no JS-only path exists for file inputs). Backends with a
+partial DOM domain surface a clear CDP error.
+
+#### `pub fn (mut p Page) reload() !`
+
+reload reloads the current page and waits for the load lifecycle.
+
+#### `pub fn (mut p Page) go_back() !`
+
+go_back navigates one entry back in session history.
+
+#### `pub fn (mut p Page) go_forward() !`
+
+go_forward navigates one entry forward in session history.
+
+#### `pub fn (mut p Page) emulate_viewport(width int, height int, device_scale_factor f64, mobile bool) !`
+
+emulate_viewport applies device metrics override (size, scale,
+mobile emulation) via the Emulation domain.
+
+#### `pub fn (mut p Page) set_user_agent(ua string) !`
+
+set_user_agent overrides the user agent via the Emulation domain.
 
 #### `pub fn (mut p Page) wait_for_selector(selector string) !`
 

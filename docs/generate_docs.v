@@ -53,7 +53,36 @@ fn stable_titles() map[string]bool {
 		'pub fn (mut p Page) goto(url string) !':                         true
 		'pub struct GotoOptions':                                         true
 		'pub fn (mut p Page) goto_with(url string, opts GotoOptions) !':  true
-		'pub fn (mut p Page) screenshot_options(path string, full_page bool) !int': true
+		'pub fn (mut p Page) screenshot_options(path string, opts ScreenshotOptions) !int': true
+		'pub struct ScreenshotOptions':                                       true
+		'pub struct FrameInfo':                                             true
+		'pub fn (mut p Page) frames() ![]FrameInfo':                        true
+		'pub fn (mut p Page) evaluate_any_in_frame(frame_id string, expression string) !json2.Any': true
+		'pub fn (mut p Page) evaluate_string_in_frame(frame_id string, expression string) !string': true
+		'pub fn (mut p Page) mouse_down(x f64, y f64, button string) !':    true
+		'pub fn (mut p Page) mouse_up(x f64, y f64, button string) !':      true
+		'pub fn (mut p Page) mouse_wheel(x f64, y f64, delta_x f64, delta_y f64) !': true
+		'pub struct Cookie':                                                true
+		'pub fn (mut p Page) cookies() ![]Cookie':                          true
+		'pub fn (mut p Page) set_cookie(name string, value string) !':      true
+		'pub fn (mut p Page) clear_cookies() !':                            true
+		'pub fn (mut p Page) local_storage() !map[string]string':           true
+		'pub fn (mut p Page) set_local_storage(key string, value string) !': true
+		'pub struct DialogInfo':                                            true
+		'pub fn (mut p Page) pending_dialog() !DialogInfo':                 true
+		'pub fn (mut p Page) handle_dialog(accept bool) !':                 true
+		'pub struct InterceptedRequest':                                    true
+		'pub fn (mut p Page) enable_interception(url_pattern string, auto_continue bool) !': true
+		'pub fn (mut p Page) disable_interception() !':                     true
+		'pub fn (mut p Page) intercepted_requests() []InterceptedRequest':  true
+		'pub fn (mut p Page) continue_request(request_id string) !':        true
+		'pub fn (mut p Page) abort_request(request_id string) !':           true
+		'pub fn (mut p Page) set_file_input(selector string, paths []string) !': true
+		'pub fn (mut p Page) reload() !':                                   true
+		'pub fn (mut p Page) go_back() !':                                  true
+		'pub fn (mut p Page) go_forward() !':                               true
+		'pub fn (mut p Page) emulate_viewport(width int, height int, device_scale_factor f64, mobile bool) !': true
+		'pub fn (mut p Page) set_user_agent(ua string) !':                  true
 		'pub fn (mut p Page) content() !string':                          true
 		'pub fn (mut p Page) text() !string':                             true
 		'pub fn (mut p Page) readable_text() !string':                    true

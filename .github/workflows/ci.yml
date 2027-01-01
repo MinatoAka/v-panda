@@ -60,6 +60,13 @@ jobs:
           v -cc clang -d use_bundled_libgc -o /tmp/measure examples/measure
           v -cc clang -d use_bundled_libgc -o /tmp/input_more examples/input_more
           v -cc clang -d use_bundled_libgc -o /tmp/recover examples/recover
+          v -cc clang -d use_bundled_libgc -o /tmp/frames examples/frames
+          v -cc clang -d use_bundled_libgc -o /tmp/cookies examples/cookies
+          v -cc clang -d use_bundled_libgc -o /tmp/dialog examples/dialog
+          v -cc clang -d use_bundled_libgc -o /tmp/intercept examples/intercept
+          v -cc clang -d use_bundled_libgc -o /tmp/upload examples/upload
+          v -cc clang -d use_bundled_libgc -o /tmp/history examples/history
+          v -cc clang -d use_bundled_libgc -o /tmp/emulation examples/emulation
 
   lightpanda:
     needs: changes
@@ -89,6 +96,13 @@ jobs:
           v -cc clang -d use_bundled_libgc -o /tmp/measure examples/measure
           v -cc clang -d use_bundled_libgc -o /tmp/input_more examples/input_more
           v -cc clang -d use_bundled_libgc -o /tmp/recover examples/recover
+          v -cc clang -d use_bundled_libgc -o /tmp/frames examples/frames
+          v -cc clang -d use_bundled_libgc -o /tmp/cookies examples/cookies
+          v -cc clang -d use_bundled_libgc -o /tmp/dialog examples/dialog
+          v -cc clang -d use_bundled_libgc -o /tmp/intercept examples/intercept
+          v -cc clang -d use_bundled_libgc -o /tmp/upload examples/upload
+          v -cc clang -d use_bundled_libgc -o /tmp/history examples/history
+          v -cc clang -d use_bundled_libgc -o /tmp/emulation examples/emulation
       - name: Smoke + scraping + form (Lightpanda)
         run: |
           /tmp/m1_smoke | tee /tmp/m1.log; grep -q M1_SMOKE_OK /tmp/m1.log
@@ -109,6 +123,28 @@ jobs:
       - name: Recover example (Lightpanda, engine killed mid-session)
         run: |
           /tmp/recover | tee /tmp/recover-lp.log; grep -q 'RECOVER_OK backend=lightpanda' /tmp/recover-lp.log
+
+      - name: Frames example (Lightpanda)
+        run: |
+          /tmp/frames | tee /tmp/frames-lp.log; grep -Eq 'FRAMES_OK|FRAMES_UNSUPPORTED_OK' /tmp/frames-lp.log
+      - name: Cookies/storage example (Lightpanda)
+        run: |
+          /tmp/cookies | tee /tmp/cookies-lp.log; grep -q 'COOKIES_OK' /tmp/cookies-lp.log
+      - name: Dialog example (Lightpanda)
+        run: |
+          /tmp/dialog | tee /tmp/dialog-lp.log; grep -q 'DIALOG_OK' /tmp/dialog-lp.log
+      - name: Intercept example (Lightpanda)
+        run: |
+          /tmp/intercept | tee /tmp/intercept-lp.log; grep -Eq 'INTERCEPT_OK|INTERCEPT_UNSUPPORTED_OK' /tmp/intercept-lp.log
+      - name: Upload example (Lightpanda)
+        run: |
+          /tmp/upload | tee /tmp/upload-lp.log; grep -Eq 'UPLOAD_OK|UPLOAD_UNSUPPORTED_OK' /tmp/upload-lp.log
+      - name: History example (Lightpanda)
+        run: |
+          /tmp/history | tee /tmp/history-lp.log; grep -q 'HISTORY_OK' /tmp/history-lp.log
+      - name: Emulation example (Lightpanda)
+        run: |
+          /tmp/emulation | tee /tmp/emulation-lp.log; grep -Eq 'EMULATION_OK|EMULATION_UNSUPPORTED_OK' /tmp/emulation-lp.log
 
       - name: Multipage example (Lightpanda)
         run: |
@@ -143,6 +179,13 @@ jobs:
           v -cc clang -d use_bundled_libgc -o /tmp/measure examples/measure
           v -cc clang -d use_bundled_libgc -o /tmp/input_more examples/input_more
           v -cc clang -d use_bundled_libgc -o /tmp/recover examples/recover
+          v -cc clang -d use_bundled_libgc -o /tmp/frames examples/frames
+          v -cc clang -d use_bundled_libgc -o /tmp/cookies examples/cookies
+          v -cc clang -d use_bundled_libgc -o /tmp/dialog examples/dialog
+          v -cc clang -d use_bundled_libgc -o /tmp/intercept examples/intercept
+          v -cc clang -d use_bundled_libgc -o /tmp/upload examples/upload
+          v -cc clang -d use_bundled_libgc -o /tmp/history examples/history
+          v -cc clang -d use_bundled_libgc -o /tmp/emulation examples/emulation
       - name: Cross-backend example (Chromium)
         run: |
           VPANDA_BACKEND=chromium /tmp/cross_backend | tee /tmp/cross-ch.log; grep -q 'CROSS_OK backend=chromium' /tmp/cross-ch.log
@@ -161,6 +204,28 @@ jobs:
       - name: Recover example (Chromium, engine killed mid-session)
         run: |
           VPANDA_BACKEND=chromium /tmp/recover | tee /tmp/recover-ch.log; grep -q 'RECOVER_OK backend=chromium' /tmp/recover-ch.log
+
+      - name: Frames example (Chromium)
+        run: |
+          VPANDA_BACKEND=chromium /tmp/frames | tee /tmp/frames-ch.log; grep -q 'FRAMES_OK' /tmp/frames-ch.log
+      - name: Cookies/storage example (Chromium)
+        run: |
+          VPANDA_BACKEND=chromium /tmp/cookies | tee /tmp/cookies-ch.log; grep -q 'COOKIES_OK' /tmp/cookies-ch.log
+      - name: Dialog example (Chromium)
+        run: |
+          VPANDA_BACKEND=chromium /tmp/dialog | tee /tmp/dialog-ch.log; grep -q 'DIALOG_OK' /tmp/dialog-ch.log
+      - name: Intercept example (Chromium)
+        run: |
+          VPANDA_BACKEND=chromium /tmp/intercept | tee /tmp/intercept-ch.log; grep -q 'INTERCEPT_OK' /tmp/intercept-ch.log
+      - name: Upload example (Chromium)
+        run: |
+          VPANDA_BACKEND=chromium /tmp/upload | tee /tmp/upload-ch.log; grep -q 'UPLOAD_OK' /tmp/upload-ch.log
+      - name: History example (Chromium)
+        run: |
+          VPANDA_BACKEND=chromium /tmp/history | tee /tmp/history-ch.log; grep -q 'HISTORY_OK' /tmp/history-ch.log
+      - name: Emulation example (Chromium)
+        run: |
+          VPANDA_BACKEND=chromium /tmp/emulation | tee /tmp/emulation-ch.log; grep -q 'EMULATION_OK' /tmp/emulation-ch.log
 
       - name: Multipage example (Chromium)
         run: |

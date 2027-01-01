@@ -52,6 +52,7 @@ pub fn lightpanda_capability() Capability {
 			'Input':     false
 			'Network':   false
 			'Emulation': false
+			'Fetch':     false
 		}
 		screenshot: true
 	}
@@ -69,6 +70,7 @@ pub fn chromium_capability() Capability {
 			'Input':     true
 			'Network':   true
 			'Emulation': true
+			'Fetch':     true
 		}
 		screenshot: true
 	}
@@ -125,6 +127,12 @@ pub fn route_for(cap Capability, facade_method string) Route {
 			// Trusted mouse exists only via the Input domain; synthetic
 			// JS events do not count as mouse support.
 			if cap.supports('Input') {
+				return .native
+			}
+			return .unsupported
+		}
+		'intercept' {
+			if cap.supports('Fetch') {
 				return .native
 			}
 			return .unsupported

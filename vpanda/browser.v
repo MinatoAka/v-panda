@@ -33,6 +33,13 @@ pub:
 	// URL, and retry the failed call exactly once. Off means the death
 	// error is surfaced as-is.
 	auto_recover bool = true
+	// Dialog handling: auto_dismiss_dialogs accepts/dismisses JS dialogs
+	// (alert/confirm/prompt) as they open, with dialog_accept and
+	// dialog_prompt_text for prompts. Off keeps dialogs queued for
+	// manual Page.handle_dialog calls.
+	auto_dismiss_dialogs bool
+	dialog_accept        bool = true
+	dialog_prompt_text   string
 }
 
 // NetworkEntry is one network log entry (from a responseReceived event).
@@ -51,6 +58,24 @@ pub mut:
 	set_cookie_names []string
 	set_cookie_attrs []string
 	timestamp       f64
+}
+
+// DialogInfo describes one queued JavaScript dialog (alert/confirm/prompt).
+pub struct DialogInfo {
+pub:
+	session_id     string
+	message        string
+	dialog_type    string
+	default_prompt string
+}
+
+// InterceptedRequest is one request paused by Fetch interception.
+pub struct InterceptedRequest {
+pub:
+	request_id    string
+	url           string
+	method        string
+	resource_type string
 }
 
 pub struct Browser {
@@ -75,6 +100,11 @@ pub mut:
 	session_map map[string]string // old → new sessionId after relaunch
 	recovering  bool
 	closing     bool
+	contexts    map[string]int // frameId → execution contextId (frame evaluate)
+	ignore_ids  map[int]bool // response ids of fire-and-forget handles
+	intercepted []InterceptedRequest
+	pending_dialogs []DialogInfo
+	intercept_auto_continue bool
 }
 
 fn free_port() !int {
@@ -204,6 +234,8 @@ pub fn launch_with(opts LaunchOptions) !&Browser {
 		net_pending:     {}
 		launch_opts:     opts
 		session_map:     {}
+		contexts:        {}
+		ignore_ids:      {}
 	}
 }
 
@@ -301,6 +333,8 @@ fn launch_chromium(opts LaunchOptions) !&Browser {
 		net_pending:     {}
 		launch_opts:     opts
 		session_map:     {}
+		contexts:        {}
+		ignore_ids:      {}
 	}
 }
 
@@ -384,6 +418,10 @@ fn (mut b Browser) recover() ! {
 	b.inflight = {}
 	b.net_pending = {}
 	b.net_log = []
+	b.contexts = {}
+	b.ignore_ids = {}
+	b.intercepted = []
+	b.pending_dialogs = []
 
 	old_transport.close_ws()
 	kill_process(mut old_process) or {}
@@ -440,10 +478,16 @@ fn (mut b Browser) call_cdp_inner(facade_method string, method string, params js
 			return error('timeout waiting for CDP response ${method} after ${timeout_ms}ms on backend ${b.pipeline.backend_name}')
 		}
 		mut frame := classify_frame(raw)!
+		if frame.is_response() && frame.response_id() in b.ignore_ids {
+			b.ignore_ids.delete(frame.response_id())
+			continue
+		}
 		if frame.is_response() && frame.response_id() == prepared.id {
 			return b.pipeline.finish(facade_method, req, mut frame)!
 		}
 		b.events.pending << frame
+		b.note_frame_event(frame)
+		b.maybe_auto_handle(frame)
 	}
 	return error('timeout waiting for CDP response ${method} after ${timeout_ms}ms on backend ${b.pipeline.backend_name}')
 }
@@ -479,6 +523,105 @@ fn (mut b Browser) probe_domains(session_id string) {
 	}
 }
 
+// note_frame_event tracks execution contexts per frame from Runtime
+// events, for frame-scoped evaluation.
+fn (mut b Browser) note_frame_event(frame Frame) {
+	if frame.is_response() {
+		return
+	}
+	params_any := frame.event_params()
+	match frame.event_method() {
+		'Runtime.executionContextCreated' {
+			if params_any is map[string]json2.Any {
+				pm := params_any.clone()
+				ctx_any := any_at(pm, 'context')
+				if ctx_any is map[string]json2.Any {
+					cm := ctx_any.clone()
+					cid := int_of(any_at(cm, 'id'))
+					aux_any := any_at(cm, 'auxData')
+					if aux_any is map[string]json2.Any {
+						am := aux_any.clone()
+						fid := str_of(any_at(am, 'frameId'))
+						if fid != '' && cid != 0 {
+							b.contexts[fid] = cid
+						}
+					}
+				}
+			}
+		}
+		'Runtime.executionContextDestroyed' {
+			if params_any is map[string]json2.Any {
+				pm := params_any.clone()
+				cid := int_of(any_at(pm, 'executionContextId'))
+				mut dead := []string{}
+				for fid, cv in b.contexts {
+					if cv == cid {
+						dead << fid
+					}
+				}
+				for fid in dead {
+					b.contexts.delete(fid)
+				}
+			}
+		}
+		'Runtime.executionContextsCleared' {
+			b.contexts = {}
+		}
+		else {}
+	}
+}
+
+fn (mut b Browser) send_fire_and_forget(method string, params json2.Any, session_id string) {
+	b.next_id++
+	b.ignore_ids[b.next_id] = true
+	req := CdpRequest{
+		id:         b.next_id
+		method:     method
+		params:     params
+		session_id: session_id
+	}
+	b.transport.send(req.to_json()) or {}
+}
+
+// maybe_auto_handle consumes dialog/intercept events in auto modes
+// right where they are stashed (call/pump loops), because a blocked
+// page script cannot proceed until the dialog/request is answered.
+// In manual modes the events stay queued for process_network_events.
+fn (mut b Browser) maybe_auto_handle(frame Frame) {
+	if frame.is_response() {
+		return
+	}
+	method := frame.event_method()
+	if method == 'Page.javascriptDialogOpening' && b.launch_opts.auto_dismiss_dialogs {
+		b.send_fire_and_forget('Page.handleJavaScriptDialog', json2.Any(map[string]json2.Any{
+			'accept':     b.launch_opts.dialog_accept
+			'promptText': b.launch_opts.dialog_prompt_text
+		}), frame.session_id())
+		// Consumed: remove the copy just queued by the caller.
+		if b.events.pending.len > 0 {
+			b.events.pending.delete(b.events.pending.len - 1)
+		}
+		return
+	}
+	if method == 'Fetch.requestPaused' && b.intercept_auto_continue {
+		mut rid := ''
+		params_any := frame.event_params()
+		if params_any is map[string]json2.Any {
+			pm := params_any.clone()
+			rid = str_of(any_at(pm, 'requestId'))
+		}
+		if rid != '' {
+			b.handle_network_event(frame)
+			b.send_fire_and_forget('Fetch.continueRequest', json2.Any(map[string]json2.Any{
+				'requestId': rid
+			}), frame.session_id())
+			if b.events.pending.len > 0 {
+				b.events.pending.delete(b.events.pending.len - 1)
+			}
+		}
+	}
+}
+
 // pump_events waits up to timeout_ms for one incoming frame and queues
 // it in events (for pumping outside call_cdp, e.g. wait_for_network_idle).
 // Timeout/dead connection is false, not an error.
@@ -486,6 +629,8 @@ fn (mut b Browser) pump_events(timeout_ms int) bool {
 	raw := b.transport.recv_timeout(timeout_ms) or { return false }
 	frame := classify_frame(raw) or { return true }
 	b.events.pending << frame
+	b.note_frame_event(frame)
+	b.maybe_auto_handle(frame)
 	return true
 }
 
@@ -604,20 +749,49 @@ fn (mut b Browser) handle_network_event(frame Frame) {
 					b.net_pending.delete(rid)
 				}
 			}
+			'Fetch.requestPaused' {
+				mut url := ''
+				mut pmethod := ''
+				req_any2 := any_at(pm, 'request')
+				if req_any2 is map[string]json2.Any {
+					rm2 := req_any2.clone()
+					url = str_of(any_at(rm2, 'url'))
+					pmethod = str_of(any_at(rm2, 'method'))
+				}
+				b.intercepted << InterceptedRequest{
+					request_id:    rid
+					url:           url
+					method:        pmethod
+					resource_type: str_of(any_at(pm, 'resourceType'))
+				}
+			}
+			'Page.javascriptDialogOpening' {
+				b.pending_dialogs << DialogInfo{
+					session_id:     frame.session_id()
+					message:        str_of(any_at(pm, 'message'))
+					dialog_type:    str_of(any_at(pm, 'type'))
+					default_prompt: str_of(any_at(pm, 'defaultPrompt'))
+				}
+			}
 			else {}
 		}
 	}
 }
 
-// process_network_events folds queued Network.* events into inflight
-// tracking + log, removing them from the queue.
+// process_network_events folds queued Network.* events (plus manual-mode
+// Fetch.requestPaused and Page.javascriptDialogOpening) into inflight
+// tracking, the network log, intercepted list, and pending dialogs,
+// removing them from the queue.
 // Forward order is mandatory: a loadingFinished processed before its
 // requestWillBeSent would leave inflight permanently dirty.
 fn (mut b Browser) process_network_events() {
 	mut i := 0
 	for i < b.events.pending.len {
 		frame := b.events.pending[i]
-		if !frame.is_response() && frame.event_method().starts_with('Network.') {
+		m := frame.event_method()
+		if !frame.is_response()
+			&& (m.starts_with('Network.') || m == 'Fetch.requestPaused'
+				|| m == 'Page.javascriptDialogOpening') {
 			b.handle_network_event(frame)
 			b.events.pending.delete(i)
 		} else {

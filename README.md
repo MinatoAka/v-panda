@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/MinatoAka/v-panda/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/MinatoAka/v-panda/ci.yml?branch=main"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue.svg"></a>
-  <a href="releases"><img alt="Version: 0.6.0" src="https://img.shields.io/badge/Version-0.6.0-blueviolet"></a>
+  <a href="releases"><img alt="Version: 0.7.0" src="https://img.shields.io/badge/Version-0.7.0-blueviolet"></a>
   <a href="https://lightpanda.io"><img alt="Engine: Lightpanda via CDP" src="https://img.shields.io/badge/Engine-Lightpanda%20via%20CDP-lightgrey"></a>
   <a href="https://saweria.co/AKaAturDompet"><img src="https://img.shields.io/badge/Support-Saweria-orange" alt="Support via Saweria"></a>
 </p>
@@ -91,6 +91,11 @@ Chromium backend (where available, pixel-accurate screenshots):
 - **Navigation & capture options:** per-call `goto_with` timeout and
   `wait_until` (load / domcontentloaded / networkidle), full-page
   screenshots via `screenshot_options`.
+- **Browser services:** frame/iframe evaluation, cookies +
+  localStorage, JS dialog handling (auto or manual), Fetch request
+  interception, file upload, history navigation, and viewport/UI
+  emulation — each capability-gated with clear errors where a backend
+  lacks the domain.
 - **Resilient sessions:** if the engine dies mid-flight (LMK kill,
   crash), the next call relaunches it, recreates the page, reloads its
   last URL, and retries once (`LaunchOptions.auto_recover`, default on).
@@ -149,6 +154,9 @@ On Termux/proot with a locally built V (no bundled `libgc.a`), pass
 - Lightpanda CDP coverage is incomplete (`Input`, `PDF`, `Emulation`,
   parts of `DOM`); synthetic JS events are not trusted input.
 - Handles are selector-backed, not live CDP node ids.
+- Frames, interception, and emulation depend on backend domains
+  (Fetch/Emulation/DOM completeness varies); unsupported operations
+  fail with clear capability errors instead of partial fakes.
 
 ## License
 

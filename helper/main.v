@@ -187,7 +187,16 @@ fn (mut h Helper) handle(req map[string]json2.Any) !json2.Any {
 		}
 		'screenshot' {
 			mut p := h.page_of(req)!
-			n := p.screenshot_options(req_str(req, 'path'), req_bool(req, 'full_page'))!
+			n := p.screenshot_options(req_str(req, 'path'), vpanda.ScreenshotOptions{
+				format:      if req_str(req, 'format') != '' { req_str(req, 'format') } else { 'png' }
+				quality:     req_int(req, 'quality')
+				full_page:   req_bool(req, 'full_page')
+				has_clip:    req_bool(req, 'has_clip')
+				clip_x:      req_num(req, 'clip_x')
+				clip_y:      req_num(req, 'clip_y')
+				clip_width:  req_num(req, 'clip_width')
+				clip_height: req_num(req, 'clip_height')
+			})!
 			return json2.Any(map[string]json2.Any{
 				'bytes': n
 			})
@@ -227,6 +236,172 @@ fn (mut h Helper) handle(req map[string]json2.Any) !json2.Any {
 			return json2.Any(map[string]json2.Any{
 				'entries': entries
 			})
+		}
+		'frames' {
+			mut p := h.page_of(req)!
+			mut entries := []json2.Any{}
+			for f in p.frames()! {
+				entries << json2.Any(map[string]json2.Any{
+					'id':        f.id
+					'url':       f.url
+					'name':      f.name
+					'parent_id': f.parent_id
+				})
+			}
+			return json2.Any(map[string]json2.Any{
+				'entries': entries
+			})
+		}
+		'evaluate_any_in_frame' {
+			mut p := h.page_of(req)!
+			return p.evaluate_any_in_frame(req_str(req, 'frame_id'), req_str(req, 'expr'))!
+		}
+		'evaluate_string_in_frame' {
+			mut p := h.page_of(req)!
+			return json2.Any(p.evaluate_string_in_frame(req_str(req, 'frame_id'), req_str(req, 'expr'))!)
+		}
+		'cookies' {
+			mut p := h.page_of(req)!
+			mut entries := []json2.Any{}
+			for c in p.cookies()! {
+				entries << json2.Any(map[string]json2.Any{
+					'name':      c.name
+					'value':     c.value
+					'domain':    c.domain
+					'path':      c.path
+					'http_only': c.http_only
+					'secure':    c.secure
+					'expires':   c.expires
+				})
+			}
+			return json2.Any(map[string]json2.Any{
+				'entries': entries
+			})
+		}
+		'set_cookie' {
+			mut p := h.page_of(req)!
+			p.set_cookie(req_str(req, 'name'), req_str(req, 'value'))!
+			return json2.null
+		}
+		'clear_cookies' {
+			mut p := h.page_of(req)!
+			p.clear_cookies()!
+			return json2.null
+		}
+		'local_storage' {
+			mut p := h.page_of(req)!
+			mut sm := map[string]json2.Any{}
+			for k, v in p.local_storage()! {
+				sm[k] = v
+			}
+			return json2.Any(sm)
+		}
+		'set_local_storage' {
+			mut p := h.page_of(req)!
+			p.set_local_storage(req_str(req, 'key'), req_str(req, 'value'))!
+			return json2.null
+		}
+		'pending_dialog' {
+			mut p := h.page_of(req)!
+			d := p.pending_dialog()!
+			return json2.Any(map[string]json2.Any{
+				'session_id':     d.session_id
+				'message':        d.message
+				'type':           d.dialog_type
+				'default_prompt': d.default_prompt
+			})
+		}
+		'handle_dialog' {
+			mut p := h.page_of(req)!
+			p.handle_dialog(req_bool(req, 'accept'))!
+			return json2.null
+		}
+		'enable_interception' {
+			mut p := h.page_of(req)!
+			p.enable_interception(req_str(req, 'url_pattern'), req_bool(req, 'auto_continue'))!
+			return json2.null
+		}
+		'disable_interception' {
+			mut p := h.page_of(req)!
+			p.disable_interception()!
+			return json2.null
+		}
+		'intercepted_requests' {
+			mut p := h.page_of(req)!
+			mut entries := []json2.Any{}
+			for r in p.intercepted_requests() {
+				entries << json2.Any(map[string]json2.Any{
+					'request_id':    r.request_id
+					'url':           r.url
+					'method':        r.method
+					'resource_type': r.resource_type
+				})
+			}
+			return json2.Any(map[string]json2.Any{
+				'entries': entries
+			})
+		}
+		'continue_request' {
+			mut p := h.page_of(req)!
+			p.continue_request(req_str(req, 'request_id'))!
+			return json2.null
+		}
+		'abort_request' {
+			mut p := h.page_of(req)!
+			p.abort_request(req_str(req, 'request_id'))!
+			return json2.null
+		}
+		'set_file_input' {
+			mut p := h.page_of(req)!
+			mut paths := []string{}
+			pv := req['paths'] or { json2.null }
+			if pv is []json2.Any {
+				for it in pv {
+					paths << any_str(it)
+				}
+			}
+			p.set_file_input(req_str(req, 'selector'), paths)!
+			return json2.null
+		}
+		'reload' {
+			mut p := h.page_of(req)!
+			p.reload()!
+			return json2.null
+		}
+		'go_back' {
+			mut p := h.page_of(req)!
+			p.go_back()!
+			return json2.null
+		}
+		'go_forward' {
+			mut p := h.page_of(req)!
+			p.go_forward()!
+			return json2.null
+		}
+		'mouse_down' {
+			mut p := h.page_of(req)!
+			p.mouse_down(req_num(req, 'x'), req_num(req, 'y'), req_str(req, 'button'))!
+			return json2.null
+		}
+		'mouse_up' {
+			mut p := h.page_of(req)!
+			p.mouse_up(req_num(req, 'x'), req_num(req, 'y'), req_str(req, 'button'))!
+			return json2.null
+		}
+		'mouse_wheel' {
+			mut p := h.page_of(req)!
+			p.mouse_wheel(req_num(req, 'x'), req_num(req, 'y'), req_num(req, 'delta_x'), req_num(req, 'delta_y'))!
+			return json2.null
+		}
+		'emulate_viewport' {
+			mut p := h.page_of(req)!
+			p.emulate_viewport(req_int(req, 'width'), req_int(req, 'height'), req_num(req, 'device_scale_factor'), req_bool(req, 'mobile'))!
+			return json2.null
+		}
+		'set_user_agent' {
+			mut p := h.page_of(req)!
+			p.set_user_agent(req_str(req, 'ua'))!
+			return json2.null
 		}
 		'close_page' {
 			mut p := h.page_of(req)!

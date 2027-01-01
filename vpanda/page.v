@@ -29,14 +29,21 @@ pub mut:
 	selector string
 }
 
-fn (mut p Page) evaluate_frame(expression string) !Frame {
+fn (mut p Page) evaluate_frame_ctx(expression string, context_id int) !Frame {
 	mut b := p.browser
-	params := json2.Any(map[string]json2.Any{
+	mut params := map[string]json2.Any{
 		'expression':    expression
 		'returnByValue': true
 		'awaitPromise':  true
-	})
-	return b.call_cdp('evaluate', 'Runtime.evaluate', params, p.session_id, b.call_timeout_ms)
+	}
+	if context_id != 0 {
+		params['contextId'] = context_id
+	}
+	return b.call_cdp('evaluate', 'Runtime.evaluate', json2.Any(params), p.session_id, b.call_timeout_ms)
+}
+
+fn (mut p Page) evaluate_frame(expression string) !Frame {
+	return p.evaluate_frame_ctx(expression, 0)
 }
 
 // remote_map takes the RemoteObject from a Runtime.evaluate response:
@@ -58,10 +65,11 @@ fn remote_str(frame Frame, key string) string {
 	return str_of(any_at(remote_map(frame), key))
 }
 
-// evaluate_result_map runs an expression and returns its RemoteObject;
-// a page exception becomes a V error carrying the exception text.
-fn (mut p Page) evaluate_result_map(expression string) !map[string]json2.Any {
-	frame := p.evaluate_frame(expression)!
+// evaluate_result_map_ctx runs an expression (in the given execution
+// context, 0 = page default) and returns its RemoteObject; a page
+// exception becomes a V error carrying the exception text.
+fn (mut p Page) evaluate_result_map_ctx(expression string, context_id int) !map[string]json2.Any {
+	frame := p.evaluate_frame_ctx(expression, context_id)!
 	result := frame.result_value()
 	if result is map[string]json2.Any {
 		rm := result.clone()
@@ -77,14 +85,14 @@ fn (mut p Page) evaluate_result_map(expression string) !map[string]json2.Any {
 // json2.Any (string/number/bool/array/object) — the foundation for
 // consumers that need structured values, not text.
 pub fn (mut p Page) evaluate_any(expression string) !json2.Any {
-	m := p.evaluate_result_map(expression)!
+	m := p.evaluate_result_map_ctx(expression, 0)!
 	return any_at(m, 'value')
 }
 
 // evaluate_string runs an expression and returns result.value as a
 // string (non-string values are JSON-serialized).
 pub fn (mut p Page) evaluate_string(expression string) !string {
-	m := p.evaluate_result_map(expression)!
+	m := p.evaluate_result_map_ctx(expression, 0)!
 	return str_of(any_at(m, 'value'))
 }
 
@@ -122,6 +130,32 @@ pub:
 	wait_until string = 'load' // load | domcontentloaded | networkidle
 }
 
+// drain_stale_loads discards queued load events from the previous
+// document (about:blank also fires Page.loadEventFired).
+fn (mut p Page) drain_stale_loads() {
+	mut b := p.browser
+	for _ in 0 .. 16 {
+		if ev := b.events.take_event(p.session_id, 'Page.loadEventFired') {
+			assert ev.event_method() == 'Page.loadEventFired'
+		} else {
+			break
+		}
+	}
+}
+
+// wait_loaded waits until load_done reports the target document loaded
+// or the timeout expires.
+fn (mut p Page) wait_loaded(url string, allow_interactive bool, timeout_ms int) ! {
+	deadline := time.now().unix_milli() + i64(timeout_ms)
+	for time.now().unix_milli() < deadline {
+		if p.load_done(url, allow_interactive) {
+			return
+		}
+		time.sleep(100 * time.millisecond)
+	}
+	return error('page did not finish loading within ${timeout_ms}ms: ${url}')
+}
+
 // goto navigates and waits for the lifecycle to finish: the load event
 // when it arrives, otherwise document.readyState complete/interactive —
 // until the timeout.
@@ -145,16 +179,7 @@ pub fn (mut p Page) goto_with(url string, opts GotoOptions) ! {
 		timeout = opts.timeout_ms
 	}
 
-	// Drain stale load events from the initial page (about:blank also
-	// fires Page.loadEventFired, queued in Browser.events) — without
-	// this, goto returns before the real navigation finishes.
-	for _ in 0 .. 16 {
-		if ev := b.events.take_event(p.session_id, 'Page.loadEventFired') {
-			assert ev.event_method() == 'Page.loadEventFired'
-		} else {
-			break
-		}
-	}
+	p.drain_stale_loads()
 
 	nav := b.call_cdp('navigate', 'Page.navigate', json2.Any(map[string]json2.Any{
 		'url': url,
@@ -165,18 +190,7 @@ pub fn (mut p Page) goto_with(url string, opts GotoOptions) ! {
 	}
 	p.last_url = url
 
-	deadline := time.now().unix_milli() + i64(timeout)
-	mut loaded := false
-	for time.now().unix_milli() < deadline {
-		if p.load_done(url, opts.wait_until == 'domcontentloaded') {
-			loaded = true
-			break
-		}
-		time.sleep(100 * time.millisecond)
-	}
-	if !loaded {
-		return error('page did not finish loading within ${timeout}ms: ${url}')
-	}
+	p.wait_loaded(url, opts.wait_until == 'domcontentloaded', timeout)!
 	if opts.wait_until == 'networkidle' {
 		p.wait_for_network_idle(500)!
 	}
@@ -230,7 +244,7 @@ pub fn (mut p Page) query_selector(selector string) !string {
 // query_selector_all returns the outerHTML of every matching element.
 pub fn (mut p Page) query_selector_all(selector string) ![]string {
 	expr := "Array.from(document.querySelectorAll(${js_string(selector)})).map(e=>e.outerHTML)"
-	m := p.evaluate_result_map(expr)!
+	m := p.evaluate_result_map_ctx(expr, 0)!
 	v := any_at(m, 'value')
 	mut out := []string{}
 	if v is []json2.Any {
@@ -239,6 +253,27 @@ pub fn (mut p Page) query_selector_all(selector string) ![]string {
 		}
 	}
 	return out
+}
+
+// result_obj returns a single-level CDP response result as a map
+// ({} when the result is not an object).
+fn result_obj(frame Frame) map[string]json2.Any {
+	result := frame.result_value()
+	if result is map[string]json2.Any {
+		return result.clone()
+	}
+	return map[string]json2.Any{}
+}
+
+fn result_int(frame Frame, key string) int {
+	return int_of(any_at(result_obj(frame), key))
+}
+
+fn bool_of(v json2.Any) bool {
+	return match v {
+		bool { v }
+		else { false }
+	}
 }
 
 fn float_of(v json2.Any) f64 {
@@ -347,6 +382,51 @@ pub fn (mut p Page) mouse_move(x f64, y f64) ! {
 	}), p.session_id, b.call_timeout_ms)!
 }
 
+// mouse_down presses a mouse button at page coordinates (trusted event).
+pub fn (mut p Page) mouse_down(x f64, y f64, button string) ! {
+	mut b := p.browser
+	if route_for(b.pipeline.capability, 'mouse') != .native {
+		return error('mouse not supported by backend ${b.pipeline.backend_name} (capability)')
+	}
+	p.mouse_button_event('mousePressed', x, y, button)!
+}
+
+// mouse_up releases a mouse button at page coordinates (trusted event).
+pub fn (mut p Page) mouse_up(x f64, y f64, button string) ! {
+	mut b := p.browser
+	if route_for(b.pipeline.capability, 'mouse') != .native {
+		return error('mouse not supported by backend ${b.pipeline.backend_name} (capability)')
+	}
+	p.mouse_button_event('mouseReleased', x, y, button)!
+}
+
+// mouse_wheel dispatches a wheel event at page coordinates (trusted
+// event): positive delta_y scrolls down, like Puppeteer's mouse.wheel.
+pub fn (mut p Page) mouse_wheel(x f64, y f64, delta_x f64, delta_y f64) ! {
+	mut b := p.browser
+	if route_for(b.pipeline.capability, 'mouse') != .native {
+		return error('mouse not supported by backend ${b.pipeline.backend_name} (capability)')
+	}
+	b.call_cdp('mouse', 'Input.dispatchMouseEvent', json2.Any(map[string]json2.Any{
+		'type':   'mouseWheel'
+		'x':      x
+		'y':      y
+		'deltaX': delta_x
+		'deltaY': delta_y
+	}), p.session_id, b.call_timeout_ms)!
+}
+
+fn (mut p Page) mouse_button_event(typ string, x f64, y f64, button string) ! {
+	mut b := p.browser
+	b.call_cdp('mouse', 'Input.dispatchMouseEvent', json2.Any(map[string]json2.Any{
+		'type':       typ
+		'x':          x
+		'y':          y
+		'button':     button
+		'clickCount': 1
+	}), p.session_id, b.call_timeout_ms)!
+}
+
 // mouse_click left-clicks at page coordinates: move + press + release
 // over the Input domain (trusted events). Backends without Input get a
 // clear capability error.
@@ -356,20 +436,8 @@ pub fn (mut p Page) mouse_click(x f64, y f64) ! {
 		return error('mouse not supported by backend ${b.pipeline.backend_name} (capability)')
 	}
 	p.mouse_move(x, y)!
-	b.call_cdp('mouse', 'Input.dispatchMouseEvent', json2.Any(map[string]json2.Any{
-		'type':       'mousePressed'
-		'x':          x
-		'y':          y
-		'button':     'left'
-		'clickCount': 1
-	}), p.session_id, b.call_timeout_ms)!
-	b.call_cdp('mouse', 'Input.dispatchMouseEvent', json2.Any(map[string]json2.Any{
-		'type':       'mouseReleased'
-		'x':          x
-		'y':          y
-		'button':     'left'
-		'clickCount': 1
-	}), p.session_id, b.call_timeout_ms)!
+	p.mouse_down(x, y, 'left')!
+	p.mouse_up(x, y, 'left')!
 }
 
 // set_content replaces the page document with the given HTML
@@ -467,19 +535,49 @@ pub fn (mut p Page) type_text(selector string, text string) ! {
 // produces a clear backend-contextual error — on Lightpanda the result
 // is not pixel-accurate (the engine does not paint), on Chromium the
 // capture is real.
-pub fn (mut p Page) screenshot(path string) !int {
-	return p.screenshot_options(path, false)
+// ScreenshotOptions tunes one capture. format is 'png' (default) or
+// 'jpeg' (quality 1-100 applies there); full_page captures beyond the
+// viewport; has_clip captures the given CSS-pixel rectangle instead.
+pub struct ScreenshotOptions {
+pub:
+	format      string = 'png'
+	quality     int = 0
+	full_page   bool
+	has_clip    bool
+	clip_x      f64
+	clip_y      f64
+	clip_width  f64
+	clip_height f64
 }
 
-// screenshot_options is screenshot with a fullPage toggle:
-// captureBeyondViewport asks the engine for content beyond the viewport.
-pub fn (mut p Page) screenshot_options(path string, full_page bool) !int {
+pub fn (mut p Page) screenshot(path string) !int {
+	return p.screenshot_options(path, ScreenshotOptions{})
+}
+
+// screenshot_options is screenshot with options: format/quality,
+// full-page capture, and an explicit clip rectangle.
+pub fn (mut p Page) screenshot_options(path string, opts ScreenshotOptions) !int {
+	if opts.format != 'png' && opts.format != 'jpeg' {
+		return error('unsupported screenshot format: ${opts.format} (use png|jpeg)')
+	}
 	mut b := p.browser
 	mut params := map[string]json2.Any{
-		'format': 'png',
+		'format': opts.format,
 	}
-	if full_page {
+	if opts.format == 'jpeg' && opts.quality > 0 {
+		params['quality'] = opts.quality
+	}
+	if opts.full_page || opts.has_clip {
 		params['captureBeyondViewport'] = true
+	}
+	if opts.has_clip {
+		mut clip := map[string]json2.Any{}
+		clip['x'] = opts.clip_x
+		clip['y'] = opts.clip_y
+		clip['width'] = opts.clip_width
+		clip['height'] = opts.clip_height
+		clip['scale'] = 1
+		params['clip'] = json2.Any(clip)
 	}
 	frame := b.call_cdp('screenshot', 'Page.captureScreenshot', json2.Any(params), p.session_id, b.call_timeout_ms)!
 	data_b64 := result_str(frame, 'data')
@@ -593,6 +691,355 @@ pub fn (mut p Page) emulate_color_scheme(scheme string) ! {
 pub fn (mut p Page) readable_text() !string {
 	s := p.evaluate_string("(()=>{const root=document.querySelector('main')||document.querySelector('article')||document.body;if(!root)return'';const c=root.cloneNode(true);c.querySelectorAll('script,style,noscript,nav,header,footer,aside,form').forEach(e=>e.remove());return (c.textContent||'').replace(/\\s+/g,' ').trim()})()")!
 	return s
+}
+
+// FrameInfo describes one frame in the page's frame tree.
+pub struct FrameInfo {
+pub:
+	id        string
+	url       string
+	name      string
+	parent_id string
+}
+
+fn walk_frame_tree(node json2.Any, parent string, mut out []FrameInfo) {
+	if node is map[string]json2.Any {
+		nm := node.clone()
+		mut fid := ''
+		fany := any_at(nm, 'frame')
+		if fany is map[string]json2.Any {
+			fm := fany.clone()
+			fid = str_of(any_at(fm, 'id'))
+			out << FrameInfo{
+				id:        fid
+				url:       str_of(any_at(fm, 'url'))
+				name:      str_of(any_at(fm, 'name'))
+				parent_id: parent
+			}
+		}
+		children := any_at(nm, 'childFrames')
+		if children is []json2.Any {
+			for c in children {
+				walk_frame_tree(c, fid, mut out)
+			}
+		}
+	}
+}
+
+// frames returns the flattened frame tree of this page (root first).
+pub fn (mut p Page) frames() ![]FrameInfo {
+	mut b := p.browser
+	frame := b.call_cdp('page', 'Page.getFrameTree', json2.null, p.session_id, b.call_timeout_ms)!
+	result := frame.result_value()
+	mut out := []FrameInfo{}
+	if result is map[string]json2.Any {
+		rm := result.clone()
+		walk_frame_tree(any_at(rm, 'frameTree'), '', mut out)
+		return out
+	}
+	return error('Page.getFrameTree result is not an object')
+}
+
+fn (mut p Page) context_for_frame(frame_id string) !int {
+	mut b := p.browser
+	for _ in 0 .. 20 {
+		if frame_id in b.contexts {
+			return b.contexts[frame_id]
+		}
+		b.pump_events(50)
+	}
+	return error('execution context not found for frame ${frame_id} (frame may not be loaded yet)')
+}
+
+// evaluate_any_in_frame is evaluate_any scoped to a frame's execution
+// context (see frames() for ids).
+pub fn (mut p Page) evaluate_any_in_frame(frame_id string, expression string) !json2.Any {
+	cid := p.context_for_frame(frame_id)!
+	m := p.evaluate_result_map_ctx(expression, cid)!
+	return any_at(m, 'value')
+}
+
+// evaluate_string_in_frame is evaluate_string scoped to a frame.
+pub fn (mut p Page) evaluate_string_in_frame(frame_id string, expression string) !string {
+	v := p.evaluate_any_in_frame(frame_id, expression)!
+	return str_of(v)
+}
+
+// Cookie is one browser cookie as reported by Network.getCookies.
+pub struct Cookie {
+pub:
+	name      string
+	value     string
+	domain    string
+	path      string
+	http_only bool
+	secure    bool
+	expires   f64
+}
+
+// cookies returns the cookies visible to the current page URL (empty
+// page URL lists none). Backends without Network.getCookies surface a
+// clear CDP error.
+pub fn (mut p Page) cookies() ![]Cookie {
+	mut b := p.browser
+	cur := p.evaluate_string('location.href')!
+	mut urls := []json2.Any{}
+	urls << json2.Any(cur)
+	frame := b.call_raw('Network.getCookies', json2.Any(map[string]json2.Any{
+		'urls': urls
+	}), p.session_id, b.call_timeout_ms)!
+	mut out := []Cookie{}
+	cookies_any := any_at(result_obj(frame), 'cookies')
+	if cookies_any is []json2.Any {
+		for item in cookies_any {
+			if item is map[string]json2.Any {
+				cm := item.clone()
+				out << Cookie{
+					name:      str_of(any_at(cm, 'name'))
+					value:     str_of(any_at(cm, 'value'))
+					domain:    str_of(any_at(cm, 'domain'))
+					path:      str_of(any_at(cm, 'path'))
+					http_only: bool_of(any_at(cm, 'httpOnly'))
+					secure:    bool_of(any_at(cm, 'secure'))
+					expires:   float_of(any_at(cm, 'expires'))
+				}
+			}
+		}
+	}
+	return out
+}
+
+// set_cookie sets one cookie for the current page URL.
+pub fn (mut p Page) set_cookie(name string, value string) ! {
+	mut b := p.browser
+	cur := p.evaluate_string('location.href')!
+	b.call_raw('Network.setCookie', json2.Any(map[string]json2.Any{
+		'name':  name
+		'value': value
+		'url':   cur
+	}), p.session_id, b.call_timeout_ms)!
+}
+
+// clear_cookies removes all browser cookies.
+pub fn (mut p Page) clear_cookies() ! {
+	mut b := p.browser
+	b.call_raw('Network.clearBrowserCookies', json2.null, p.session_id, b.call_timeout_ms)!
+}
+
+// local_storage returns the page origin's localStorage as a map
+// (via evaluate — portable across backends).
+pub fn (mut p Page) local_storage() !map[string]string {
+	v := p.evaluate_any('Object.assign({}, window.localStorage)')!
+	mut out := map[string]string{}
+	if v is map[string]json2.Any {
+		vm := v.clone()
+		for k, val in vm {
+			out[k] = str_of(val)
+		}
+		return out
+	}
+	return error('localStorage is not available as an object on this page')
+}
+
+// set_local_storage writes one localStorage entry and verifies it by
+// reading it back from the DOM.
+pub fn (mut p Page) set_local_storage(key string, value string) ! {
+	got := p.evaluate_string("(()=>{localStorage.setItem(${js_string(key)},${js_string(value)});return localStorage.getItem(${js_string(key)})})()")!
+	if got != value {
+		return error('localStorage verification failed for key ${key}')
+	}
+}
+
+// pending_dialog returns the first queued JS dialog for this page
+// (manual mode: auto_dismiss_dialogs off). Queued dialogs are also
+// folded in from events stashed during calls/pumps.
+pub fn (mut p Page) pending_dialog() !DialogInfo {
+	mut b := p.browser
+	b.process_network_events()
+	for d in b.pending_dialogs {
+		if d.session_id == p.session_id {
+			return d
+		}
+	}
+	return error('no pending dialog on this page')
+}
+
+// handle_dialog accepts or dismisses the first pending dialog on this
+// page (manual mode). With auto_dismiss_dialogs on, dialogs are
+// already answered in the pump/call loops and this errors accordingly.
+pub fn (mut p Page) handle_dialog(accept bool) ! {
+	mut b := p.browser
+	b.process_network_events()
+	mut idx := -1
+	for i, d in b.pending_dialogs {
+		if d.session_id == p.session_id {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return error('no pending dialog on this page')
+	}
+	b.call_cdp('page', 'Page.handleJavaScriptDialog', json2.Any(map[string]json2.Any{
+		'accept':     accept
+		'promptText': b.launch_opts.dialog_prompt_text
+	}), p.session_id, 5000)!
+	b.pending_dialogs.delete(idx)
+}
+
+// enable_interception turns on Fetch-domain request interception for
+// this page. With auto_continue, paused requests are continued the
+// moment they are seen (inside the pump/call loops); without it they
+// stay queued in intercepted_requests() until continue/abort is called.
+pub fn (mut p Page) enable_interception(url_pattern string, auto_continue bool) ! {
+	mut b := p.browser
+	mut pat := map[string]json2.Any{}
+	pat['urlPattern'] = url_pattern
+	pat['requestStage'] = 'Request'
+	mut patterns := []json2.Any{}
+	patterns << json2.Any(pat)
+	b.call_cdp('intercept', 'Fetch.enable', json2.Any(map[string]json2.Any{
+		'patterns': patterns
+	}), p.session_id, b.call_timeout_ms)!
+	b.intercept_auto_continue = auto_continue
+}
+
+// disable_interception turns Fetch interception off for this page.
+pub fn (mut p Page) disable_interception() ! {
+	mut b := p.browser
+	b.call_cdp('intercept', 'Fetch.disable', json2.null, p.session_id, b.call_timeout_ms)!
+	b.intercept_auto_continue = false
+}
+
+// intercepted_requests returns the requests paused by interception so
+// far (queued events are processed first).
+pub fn (mut p Page) intercepted_requests() []InterceptedRequest {
+	mut b := p.browser
+	b.process_network_events()
+	return b.intercepted
+}
+
+// continue_request lets one paused request proceed to the network.
+pub fn (mut p Page) continue_request(request_id string) ! {
+	mut b := p.browser
+	b.call_cdp('intercept', 'Fetch.continueRequest', json2.Any(map[string]json2.Any{
+		'requestId': request_id
+	}), p.session_id, b.call_timeout_ms)!
+}
+
+// abort_request blocks one paused request.
+pub fn (mut p Page) abort_request(request_id string) ! {
+	mut b := p.browser
+	b.call_cdp('intercept', 'Fetch.failRequest', json2.Any(map[string]json2.Any{
+		'requestId':   request_id
+		'errorReason': 'Aborted'
+	}), p.session_id, b.call_timeout_ms)!
+}
+
+// set_file_input assigns local files to a file input element via the
+// DOM domain (no JS-only path exists for file inputs). Backends with a
+// partial DOM domain surface a clear CDP error.
+pub fn (mut p Page) set_file_input(selector string, paths []string) ! {
+	mut b := p.browser
+	timeout := b.call_timeout_ms
+	doc := b.call_raw('DOM.getDocument', json2.Any(map[string]json2.Any{
+		'depth': 1
+	}), p.session_id, timeout)!
+	root_any := any_at(result_obj(doc), 'root')
+	mut root_id := 0
+	if root_any is map[string]json2.Any {
+		rm := root_any.clone()
+		root_id = int_of(any_at(rm, 'nodeId'))
+	}
+	q := b.call_raw('DOM.querySelector', json2.Any(map[string]json2.Any{
+		'nodeId':   root_id
+		'selector': selector
+	}), p.session_id, timeout)!
+	node_id := result_int(q, 'nodeId')
+	if node_id == 0 {
+		return error('element not found for set_file_input: ${selector}')
+	}
+	mut files := []json2.Any{}
+	for path in paths {
+		files << json2.Any(path)
+	}
+	b.call_raw('DOM.setFileInputFiles', json2.Any(map[string]json2.Any{
+		'files':  files
+		'nodeId': node_id
+	}), p.session_id, timeout)!
+}
+
+// reload reloads the current page and waits for the load lifecycle.
+pub fn (mut p Page) reload() ! {
+	mut b := p.browser
+	p.drain_stale_loads()
+	b.call_cdp('page', 'Page.reload', json2.null, p.session_id, b.call_timeout_ms)!
+	if p.last_url != '' {
+		p.wait_loaded(p.last_url, false, b.call_timeout_ms)!
+	}
+}
+
+fn (mut p Page) nav_history_move(delta int) ! {
+	mut b := p.browser
+	timeout := b.call_timeout_ms
+	frame := b.call_cdp('page', 'Page.getNavigationHistory', json2.null, p.session_id, timeout)!
+	robj := result_obj(frame)
+	current := int_of(any_at(robj, 'currentIndex'))
+	entries_any := any_at(robj, 'entries')
+	mut target_url := ''
+	mut entry_id := 0
+	mut found := false
+	if entries_any is []json2.Any {
+		target_idx := current + delta
+		if target_idx >= 0 && target_idx < entries_any.len {
+			entry_any := entries_any[target_idx]
+			if entry_any is map[string]json2.Any {
+				em := entry_any.clone()
+				entry_id = int_of(any_at(em, 'id'))
+				target_url = str_of(any_at(em, 'url'))
+				found = true
+			}
+		}
+	}
+	if !found {
+		return error('no history entry in that direction')
+	}
+	p.drain_stale_loads()
+	b.call_cdp('page', 'Page.navigateToHistoryEntry', json2.Any(map[string]json2.Any{
+		'entryId': entry_id
+	}), p.session_id, timeout)!
+	p.last_url = target_url
+	p.wait_loaded(target_url, false, timeout)!
+}
+
+// go_back navigates one entry back in session history.
+pub fn (mut p Page) go_back() ! {
+	p.nav_history_move(-1)!
+}
+
+// go_forward navigates one entry forward in session history.
+pub fn (mut p Page) go_forward() ! {
+	p.nav_history_move(1)!
+}
+
+// emulate_viewport applies device metrics override (size, scale,
+// mobile emulation) via the Emulation domain.
+pub fn (mut p Page) emulate_viewport(width int, height int, device_scale_factor f64, mobile bool) ! {
+	mut b := p.browser
+	b.call_cdp('emulate', 'Emulation.setDeviceMetricsOverride', json2.Any(map[string]json2.Any{
+		'width':             width
+		'height':            height
+		'deviceScaleFactor': device_scale_factor
+		'mobile':            mobile
+	}), p.session_id, b.call_timeout_ms)!
+}
+
+// set_user_agent overrides the user agent via the Emulation domain.
+pub fn (mut p Page) set_user_agent(ua string) ! {
+	mut b := p.browser
+	b.call_cdp('emulate', 'Emulation.setUserAgentOverride', json2.Any(map[string]json2.Any{
+		'userAgent': ua
+	}), p.session_id, b.call_timeout_ms)!
 }
 
 // wait_for_selector waits for an element to appear: poll evaluate

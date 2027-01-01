@@ -57,8 +57,10 @@ CI fails when it drifts.
 - Agent-tool migration parity: `NetworkEntry` now carries filtered
   security headers, set-cookie names/attrs (values never stored), and
   timestamps; the stdio helper's `launch` op accepts a `binary` field.
-  Builder gains an opt-in vpanda-helper transport for its Lightpanda
-  webfetch path (default off; its TS CDP path unchanged).
+  An opt-in vpanda-helper transport was spiked end-to-end in builder
+  (structured extraction, network log, screenshot) and then reverted
+  by owner decision to finish v-panda first; the helper retains the
+  full parity surface for that deferred migration.
 - Session recovery: when the engine is killed mid-flight (LMK/crash),
   `auto_recover` (default on) relaunches it, recreates registered
   pages, reloads each page's last URL, and retries the failed call
@@ -69,6 +71,20 @@ CI fails when it drifts.
   (CDP has no such command on either backend); Input support comes
   from the backend declaration, enabling the native Chromium input
   path (verified live on Termux Chromium and in CI).
+- Browser services: frame tree + per-frame evaluation
+  (`frames()`, `evaluate_*_in_frame`, Chromium verified; Lightpanda
+  reports root-only trees where applicable), cookies
+  (`cookies`/`set_cookie`/`clear_cookies`) and localStorage,
+  JavaScript dialog auto/manual handling, Fetch request interception
+  (auto-continue or manual continue/abort; Chromium verified),
+  file upload via `set_file_input` (verified on both backends),
+  history navigation (`reload`, `go_back`, `go_forward`), viewport
+  and user-agent emulation, and complete mouse primitives
+  (`mouse_down`/`mouse_up`/`mouse_wheel`). Each is capability-gated
+  with a clear error where the backend lacks the domain.
+- Breaking (pre-1.0): `screenshot_options` now takes a
+  `ScreenshotOptions` struct (format png/jpeg, quality, full-page,
+  clip rectangle) instead of the former `full_page` bool parameter.
 
 ## [0.1.0] - 2027-01-01
 
