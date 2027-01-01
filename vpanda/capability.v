@@ -76,11 +76,16 @@ pub fn route_for(cap Capability, facade_method string) Route {
 			}
 			return .unsupported
 		}
-		'goto' {
+		'goto', 'navigate', 'page' {
 			if cap.supports('Page') {
 				return .native
 			}
 			return .unsupported
+		}
+		'target' {
+			// Target.createTarget/attachToTarget adalah level browser:
+			// kedua backend melayaninya (bukti builder untuk Lightpanda).
+			return .native
 		}
 		'click', 'type' {
 			if cap.supports('Input') {

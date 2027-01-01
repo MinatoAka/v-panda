@@ -1,81 +1,103 @@
 # v-panda
 
-Headless browser automation untuk V, di atas Lightpanda via CDP — dengan
-pipeline intervensi jalur CDP dari sisi klien: setiap panggilan fasad
-diterjemahkan ke rute terbaik per backend (CDP native vs fallback
-`evaluate`), request diaugmentasi (sessionId flatten, hook, timeout), dan
-respons dinormalisasi ke satu bentuk hasil V. Engine tetap milik Lightpanda
-(proses eksternal); v-panda adalah klien CDP berdisiplin Puppeteer, bukan
-browser engine baru dan **tidak berafiliasi dengan / didukung Lightpanda**.
+Headless browser automation for V, on top of Lightpanda via CDP — with a
+client-side CDP intervention pipeline: every facade call is translated to
+the best route for the active backend (native CDP vs `evaluate` fallback),
+requests are augmented (flatten `sessionId`, hooks, timeouts), and
+responses are normalized into one V result shape. **The browser engine is
+Lightpanda, an external AGPL-3.0 process; this repository is only its V
+client wrapper** — not an engine fork, not a port, and not affiliated with
+or endorsed by Lightpanda.
 
-Target medan utama: HP Android/Termux ARM — spawn on-demand, `close()`
-deterministik, text-first, timeout eksplisit, tanpa runtime tambahan.
+Primary target terrain: small machines, first of all Android phones on
+Termux/ARM — on-demand spawn, deterministic `close()`, text-first,
+explicit timeouts, no extra runtime. Desktop/server Linux (with an
+optional Chromium backend) is secondary.
 
-## Status: M0 (scaffold + helper murni)
+## Status: M1 (transport + target, verified against a real binary)
 
-Yang sudah ada dan teruji unit (`v test .`, tanpa browser):
+Implemented and verified by execution:
 
-- `cdp.v` — bangun request CDP (`CdpRequest.to_json`) dan klasifikasi frame
-  masuk menjadi respons/event (`classify_frame`).
-- `demux.v` — antrean demux respons (per `id`) dan event (per
-  `sessionId`+method), toleran urutan datang.
-- `capability.v` — tabel capability per backend + pemilihan rute fasad
-  (`route_for`): native vs evaluate vs unsupported.
-- `pipeline.v` — pipeline intervensi (hook kirim/terima + suntik sessionId +
-  error berkonteks backend/rute) di atas interface `Transport`, diuji dengan
-  `MockTransport`.
-- `backend.v` — discovery binary murni: env `VPANDA_BINARY` → PATH →
-  `~/.local/bin/lightpanda`.
+- **M0 — pure helpers, unit-tested without a browser** (`vpanda/cdp.v`,
+  `demux.v`, `capability.v`, `pipeline.v`, `backend.v`): CDP request
+  building, response/event demultiplexing, per-backend capability routing
+  (`native` / `evaluate` / `unsupported`), and the intervention pipeline
+  (send/receive hooks, session injection, backend/route-context errors)
+  exercised over a mock transport.
+- **M1 — live transport to Lightpanda** (`vpanda/transport_ws.v` — the only
+  file touching `net.websocket`; `browser.v`, `page.v`): spawn
+  `lightpanda serve` on demand, discover the endpoint from
+  `/json/version`, connect the browser-level WebSocket,
+  `Target.createTarget` + `Target.attachToTarget {flatten: true}`,
+  `Page.enable`/`Runtime.enable`, navigation waiting
+  (load event + `readyState` fallback scoped to the target URL), and
+  deterministic shutdown (close target → close socket → SIGTERM/SIGKILL
+  with reap).
 
-Yang **belum** ada (milestone berikut di blueprint, belum terverifikasi):
-transport WebSocket nyata, spawn/`launch`, `Browser`/`Page` fasad
-(`goto`, `content`, `evaluate`, selector, input, screenshot). Jangan baca
-dokumen ini sebagai klaim bahwa v-panda sudah bisa membuka halaman —
-milestone M1 adalah bukti pertama terhadap binary Lightpanda nyata dan
-baru setelah itu metode fasad boleh diklaim bekerja.
+Verified on the development device (Termux/arm64, local Lightpanda
+binary): `examples/m1_smoke` navigates to `https://example.com`, reads
+`document.title` = `Example Domain` and 2358 bytes of HTML, prints
+`M1_SMOKE_OK`, exits 0 in ~2.1 s total for that single run — and no
+`lightpanda` process remains afterwards (`pgrep` clean). That duration is
+one measurement on this phone for one small page, not a benchmark claim;
+RAM has not been measured yet, so no RAM/lightweight number is stated
+anywhere in this project until one is measured on-device.
 
-## Batasan jujur
+Not yet implemented (later milestones, in order): selector/`text()`/
+`wait_for_selector` facade and a scraping example (M2); `click`/`type`
+with evaluate fallback + native value setter (M3); best-effort screenshot,
+runtime capability probing, cross-backend normalization against Chromium
+in CI, and the `v0.1.0` tag (M4). The capability table shipped today is
+the blueprint's initial declaration — M1/M4 probing replaces it with
+observed facts.
 
-- Lightpanda tidak me-paint halaman: screenshot darinya bukan render
-  pixel-accurate seperti Chrome; untuk bukti visual pixel, backend Chromium.
-- Cakupan domain CDP Lightpanda tidak lengkap (`Input`, `PDF`, `Emulation`,
-  sebagian `DOM`): capability per backend adalah bagian API — metode yang
-  tak didukung backend aktif mengembalikan error jelas, bukan pura-pura
-  berhasil. Tabel capability bawaan saat ini deklarasi awal blueprint;
-  probe runtime M1 yang akan menggantikannya dengan fakta.
-- Event sintetis JS (`isTrusted=false`) tidak bisa dijadikan event tepercaya
-  oleh wrapper; yang butuh itu memakai domain `Input` backend yang
-  mendukungnya atau backend Chromium.
-- `goto` pada halaman berat tetap bergantung HTTP/network engine; tidak ada
-  scheduler/obfuscation handling khusus di v-panda.
-- Klaim ringan (RAM/waktu start) belum terukur; akan diukur nyata di HP pada
-  contoh M1/M2 sebelum dinyatakan di dokumen mana pun.
+## Honest limitations
 
-## Sketsa API target (belum tersedia — M1/M2)
+- Lightpanda does not paint pages: screenshots from it are not
+  pixel-accurate like Chrome's. For pixel-proof visuals, use a Chromium
+  backend.
+- Lightpanda's CDP coverage is incomplete (`Input`, `PDF`, `Emulation`,
+  parts of `DOM`): unsupported methods return a clear error naming the
+  facade method, backend, and route — never a fake success.
+- Synthetic JS events (`isTrusted=false`) cannot be turned into trusted
+  events by this wrapper; trusted input needs a backend whose `Input`
+  domain works, or Chromium.
+- `goto` on heavy pages still depends on the engine's HTTP/network stack;
+  v-panda adds no scheduler or obfuscation handling.
+- Page-level script injection (polyfills) is sparing, documented per
+  patched API, and can be disabled — it is not a default.
+
+## API (current core; target shape beyond it)
 
 ```v
 import vpanda
 
-mut browser := vpanda.launch()!
+mut browser := vpanda.launch()!          // spawn lightpanda, find ws endpoint
 mut page := browser.new_page()!
 page.goto('https://example.com')!
-html := page.content()!
+html := page.content()!                  // M1: via Runtime.evaluate
 title := page.evaluate_string('document.title')!
-page.click('#more')!
-page.type('#name', 'panda')!
-page.wait_for_selector('.done')!
-page.screenshot('shot.png')! // best-effort: Lightpanda dari layout aproksimasi
 browser.close()!
+// target (M2+): page.click('#more')!, page.type('#name', 'panda')!,
+// page.wait_for_selector('.done')!, page.screenshot('shot.png')!
 ```
 
-## Lisensi
-
-Kode v-panda: MIT (lihat `LICENSE`). Engine Lightpanda: AGPL-3.0, dipakai
-sebagai proses eksternal lewat CDP — tidak ada kode engine di repo ini.
-Informasi umum, bukan nasihat hukum.
-
-## Test
+## Tests and smoke example
 
 ```sh
-v test .
+v test ./vpanda
+v -o /tmp/m1_smoke examples/m1_smoke && /tmp/m1_smoke   # against local lightpanda
 ```
+
+On proot/Termux machines whose locally built V has no bundled `libgc.a`,
+builds need explicit flags (same note as v-tui):
+`v -cc clang -d use_bundled_libgc test ./vpanda`. Note: this V build's
+module cache occasionally emits broken C after interrupted builds; if C
+compilation fails with missing `multi_return_*` typedefs, run
+`v wipe-cache` and rebuild.
+
+## License
+
+Wrapper code: MIT (see `LICENSE`). Engine: Lightpanda is AGPL-3.0 and runs
+as a separate external process speaking CDP — no engine code lives in
+this repository. General information, not legal advice.

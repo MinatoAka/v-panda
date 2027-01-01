@@ -46,10 +46,11 @@ pub mut:
 	recv_hooks []fn (mut Frame)
 }
 
-// call menjalankan satu panggilan fasad melalui pipeline. `facade_method`
-// dipakai untuk pemilihan rute dan konteks error; `req` adalah request CDP
-// yang sebenarnya akan dikirim.
-pub fn (p Pipeline) call(mut t Transport, facade_method string, req CdpRequest) !Frame {
+// prepare adalah separuh kirim pipeline: pemilihan rute (unsupported gagal
+// di sini, sebelum apa pun terkirim), penyuntikan sessionId default, lalu
+// hook kirim. Dipakai `call` (mock transport) maupun Browser yang tangani
+// demux frame nyata sendiri.
+pub fn (p Pipeline) prepare(facade_method string, req CdpRequest) !CdpRequest {
 	route := route_for(p.capability, facade_method)
 	if route == .unsupported {
 		return error('${facade_method} tidak didukung backend ${p.backend_name} (capability)')
@@ -61,14 +62,29 @@ pub fn (p Pipeline) call(mut t Transport, facade_method string, req CdpRequest) 
 	for h in p.send_hooks {
 		h(mut r)
 	}
-	t.send(r.to_json())!
-	mut frame := classify_frame(t.recv()!)!
+	return r
+}
+
+// finish adalah separuh terima pipeline: hook terima (normalisasi), lalu
+// error mentah CDP dibungkus berkonteks metode fasad, backend, dan rute.
+pub fn (p Pipeline) finish(facade_method string, req CdpRequest, mut frame Frame) !Frame {
 	for h in p.recv_hooks {
 		h(mut frame)
 	}
 	msg := frame.error_message()
 	if msg != '' {
+		route := route_for(p.capability, facade_method)
 		return error('CDP ${req.method} gagal di backend ${p.backend_name} via rute ${route} untuk ${facade_method}: ${msg}')
 	}
 	return frame
+}
+
+// call menjalankan satu panggilan fasad melalui pipeline di atas transport
+// sinkron sederhana (mock pada test M0). `req` adalah request CDP yang
+// sebenarnya akan dikirim.
+pub fn (p Pipeline) call(mut t Transport, facade_method string, req CdpRequest) !Frame {
+	r := p.prepare(facade_method, req)!
+	t.send(r.to_json())!
+	mut frame := classify_frame(t.recv()!)!
+	return p.finish(facade_method, req, mut frame)
 }
