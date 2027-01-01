@@ -9,4 +9,4 @@ runs:
         curl -L https://github.com/vlang/v/releases/download/0.5.3/v_linux.zip -o /tmp/v.zip
         sudo unzip -q /tmp/v.zip -d /tmp
         echo "/tmp/v" >> "$GITHUB_PATH"
-        v version
+        /tmp/v/v version
