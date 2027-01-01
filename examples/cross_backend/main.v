@@ -36,6 +36,17 @@ fn run() ! {
 	if p == '' {
 		return error('query_selector p kosong di backend ${name}')
 	}
+	title_any := page.evaluate_any('document.title')!
+	if title_any is string {
+		if title_any != 'Example Domain' {
+			return error('evaluate_any title salah di backend ${name}: ${title_any}')
+		}
+	} else {
+		return error('evaluate_any title bukan string di backend ${name}')
+	}
+	page.wait_for_function("document.querySelector('p') !== null")!
+	page.wait_for_network_idle(300)!
+	println('NETWORK_LOG_COUNT: ${browser.network_log().len}')
 	println('NOTES: ${browser.notes}')
 	println('CROSS_OK backend=${name}')
 }

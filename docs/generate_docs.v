@@ -41,6 +41,8 @@ fn stable_titles() map[string]bool {
 		'pub fn launch_with(opts LaunchOptions) !&Browser':               true
 		'pub fn (mut b Browser) new_page() !&Page':                       true
 		'pub fn (mut b Browser) close() !':                               true
+		'pub struct NetworkEntry':                                        true
+		'pub fn (mut b Browser) network_log() []NetworkEntry':            true
 		'pub enum BackendKind':                                           true
 		'pub struct Capability':                                          true
 		'pub fn (c Capability) supports(domain string) bool':             true
@@ -58,6 +60,10 @@ fn stable_titles() map[string]bool {
 		'pub fn (mut p Page) type_text(selector string, text string) !':  true
 		'pub fn (mut p Page) screenshot(path string) !int':               true
 		'pub fn (mut p Page) wait_for_selector(selector string) !':       true
+		'pub fn (mut p Page) evaluate_any(expression string) !json2.Any': true
+		'pub fn (mut p Page) wait_for_function(expression string) !':     true
+		'pub fn (mut p Page) wait_for_network_idle(quiet_ms int) !':      true
+		'pub fn (mut p Page) close() !':                                  true
 	}
 }
 

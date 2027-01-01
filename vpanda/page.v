@@ -14,6 +14,7 @@ pub struct Page {
 pub mut:
 	browser    &Browser
 	session_id string
+	target_id  string // diisi untuk backend Lightpanda (close per halaman)
 }
 
 fn (mut p Page) evaluate_frame(expression string) !Frame {
@@ -58,6 +59,14 @@ fn (mut p Page) evaluate_result_map(expression string) !map[string]json2.Any {
 		return remote_map(frame)
 	}
 	return error('hasil Runtime.evaluate bukan objek result')
+}
+
+// evaluate_any menjalankan ekspresi dan mengembalikan result.value
+// sebagai json2.Any apa adanya (string/number/bool/array/objek) —
+// fondasi untuk konsumen yang butuh nilai terstruktur, bukan teks.
+pub fn (mut p Page) evaluate_any(expression string) !json2.Any {
+	m := p.evaluate_result_map(expression)!
+	return any_at(m, 'value')
 }
 
 // evaluate_string menjalankan ekspresi dan mengembalikan result.value
@@ -301,6 +310,86 @@ pub fn (mut p Page) screenshot(path string) !int {
 	bytes := base64.decode(data_b64)
 	os.write_bytes(path, bytes)!
 	return bytes.len
+}
+
+// wait_for_function menunggu ekspresi JS bernilai truthy: polling
+// evaluate sampai timeout (pola page.waitForFunction Puppeteer).
+pub fn (mut p Page) wait_for_function(expression string) ! {
+	timeout := p.browser.call_timeout_ms
+	deadline := time.now().unix_milli() + i64(timeout)
+	for time.now().unix_milli() < deadline {
+		if f := p.evaluate_frame(expression) {
+			v := any_at(remote_map(f), 'value')
+			truthy := match v {
+				bool { v }
+				string { v.len > 0 }
+				else { true }
+			}
+			if truthy {
+				return
+			}
+		}
+		time.sleep(100 * time.millisecond)
+	}
+	return error('timeout menunggu fungsi ${expression} setelah ${timeout}ms')
+}
+
+// wait_for_network_idle menunggu jaringan tenang: memompa event masuk,
+// melacak request yang masih menggantung (Network domain), dan pulang
+// setelah quiet_ms tanpa request aktif. Timeout = error berkonteks
+// jumlah request yang masih menggantung.
+pub fn (mut p Page) wait_for_network_idle(quiet_ms int) ! {
+	mut b := p.browser
+	timeout := b.call_timeout_ms
+	deadline := time.now().unix_milli() + i64(timeout)
+	mut quiet_since := i64(0)
+	for time.now().unix_milli() < deadline {
+		b.pump_events(50)
+		b.process_network_events()
+		now := time.now().unix_milli()
+		if b.inflight.len == 0 {
+			if quiet_since == 0 {
+				quiet_since = now
+			}
+			if now - quiet_since >= i64(quiet_ms) {
+				return
+			}
+		} else {
+			quiet_since = 0
+		}
+		time.sleep(20 * time.millisecond)
+	}
+	b.process_network_events()
+	mut urls := []string{}
+	for _, e in b.net_pending {
+		urls << e.url
+	}
+	return error('timeout network idle setelah ${timeout}ms (${b.inflight.len} request masih menggantung: ${urls.join(', ')})')
+}
+
+// close menutup halaman ini saja (Target.closeTarget untuk Lightpanda).
+// Backend Chromium memakai koneksi page-scoped: menutup halaman berarti
+// menutup browser — error jelas, pakai browser.close().
+pub fn (mut p Page) close() ! {
+	mut b := p.browser
+	if b.backend == .chromium {
+		return error('page.close belum didukung backend chromium (koneksi page-scoped); pakai browser.close()')
+	}
+	if p.target_id == '' {
+		return
+	}
+	target := p.target_id
+	b.call_cdp('target', 'Target.closeTarget', json2.Any(map[string]json2.Any{
+		'targetId': target,
+	}), '', 5000)!
+	mut kept := []string{}
+	for t in b.targets {
+		if t != target {
+			kept << t
+		}
+	}
+	b.targets = kept
+	p.target_id = ''
 }
 
 // wait_for_selector menunggu elemen muncul: polling evaluate `querySelector`

@@ -21,6 +21,15 @@ CI fails when it drifts.
   `v_panda.vpanda` verified with an external test program, engine
   binary discovery order + pinned auto-download, optional manual
   binary install, Chromium note).
+- Upper layer: typed `evaluate_any` values, `wait_for_function`,
+  network-idle waiting with a network log (`NetworkEntry`), multi-page
+  sessions on Lightpanda (`Page.close`; Chromium reports a clear
+  unsupported error), and a stdio JSON helper (`helper/`) so non-V
+  agent tools can consume the library without writing a CDP wrapper.
+- Fix: capability probing no longer probes `Input` via `.enable`
+  (CDP has no such command on either backend); Input support comes
+  from the backend declaration, enabling the native Chromium input
+  path (verified live on Termux Chromium and in CI).
 
 ## [0.1.0] - 2027-01-01
 

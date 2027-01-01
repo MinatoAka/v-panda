@@ -57,6 +57,22 @@ cache_dir       string // '' → ~/.cache/vpanda
 }
 ```
 
+#### `pub struct NetworkEntry`
+
+NetworkEntry adalah satu entri log jaringan (dari event responseReceived).
+
+```v
+pub struct NetworkEntry {
+pub mut:
+request_id    string
+url           string
+method        string
+status        int
+mime_type     string
+resource_type string
+}
+```
+
 #### `pub struct Browser`
 
 ```v
@@ -69,11 +85,14 @@ process     &os.Process
 binary      string
 port        int
 profile_dir string // direktori profil Chromium sementara ('' untuk Lightpanda)
-target_id   string // target terakhir dari new_page (cakupan M1: satu halaman)
+targets     []string // semua target halaman yang dibuat (Lightpanda: per halaman)
 next_id     int
 call_timeout_ms int = 30000
 events      Demux // event yang disela saat menunggu respons, untuk wait_* M1/M2
 notes       []string
+inflight    map[string]bool // request jaringan yang belum selesai (network idle)
+net_pending map[string]NetworkEntry
+net_log     []NetworkEntry
 }
 ```
 
@@ -82,6 +101,11 @@ notes       []string
 launch men-spawn Lightpanda dan menghubungkan transport CDP-nya.
 
 #### `pub fn launch_with(opts LaunchOptions) !&Browser`
+
+#### `pub fn (mut b Browser) network_log() []NetworkEntry`
+
+network_log mengembalikan entri jaringan yang teramati sejauh ini
+(event yang terantre saat panggilan/wait diproses lebih dulu).
 
 #### `pub fn (mut b Browser) new_page() !&Page`
 
@@ -141,8 +165,15 @@ pub struct Page {
 pub mut:
 browser    &Browser
 session_id string
+target_id  string // diisi untuk backend Lightpanda (close per halaman)
 }
 ```
+
+#### `pub fn (mut p Page) evaluate_any(expression string) !json2.Any`
+
+evaluate_any menjalankan ekspresi dan mengembalikan result.value
+sebagai json2.Any apa adanya (string/number/bool/array/objek) —
+fondasi untuk konsumen yang butuh nilai terstruktur, bukan teks.
 
 #### `pub fn (mut p Page) evaluate_string(expression string) !string`
 
@@ -201,6 +232,24 @@ mengembalikan jumlah byte. Best-effort: backend yang menolak
 Page.captureScreenshot menghasilkan error jelas berkonteks backend —
 di Lightpanda hasilnya bukan render pixel-accurate (engine tidak
 me-paint), di Chromium tangkapan layarnya nyata.
+
+#### `pub fn (mut p Page) wait_for_function(expression string) !`
+
+wait_for_function menunggu ekspresi JS bernilai truthy: polling
+evaluate sampai timeout (pola page.waitForFunction Puppeteer).
+
+#### `pub fn (mut p Page) wait_for_network_idle(quiet_ms int) !`
+
+wait_for_network_idle menunggu jaringan tenang: memompa event masuk,
+melacak request yang masih menggantung (Network domain), dan pulang
+setelah quiet_ms tanpa request aktif. Timeout = error berkonteks
+jumlah request yang masih menggantung.
+
+#### `pub fn (mut p Page) close() !`
+
+close menutup halaman ini saja (Target.closeTarget untuk Lightpanda).
+Backend Chromium memakai koneksi page-scoped: menutup halaman berarti
+menutup browser — error jelas, pakai browser.close().
 
 #### `pub fn (mut p Page) wait_for_selector(selector string) !`
 

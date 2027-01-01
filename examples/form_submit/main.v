@@ -3,7 +3,11 @@ import vpanda
 const form_html = '<form id="f"><input id="name" name="name" value=""><button id="go" type="submit">Send</button></form><p id="result"></p><script>document.getElementById(\'f\').addEventListener(\'submit\',function(ev){ev.preventDefault();document.getElementById(\'result\').textContent=\'submitted:\'+document.getElementById(\'name\').value})</script>'
 
 fn run() ! {
-	mut browser := vpanda.launch()!
+	backend := vpanda.backend_from_env()
+	mut browser := vpanda.launch_with(vpanda.LaunchOptions{
+		backend: backend
+	})!
+	println('BACKEND: ${if backend == .chromium { 'chromium' } else { 'lightpanda' }}')
 	defer {
 		browser.close() or { eprintln('close gagal: ${err}') }
 	}

@@ -87,6 +87,9 @@ Chromium backend (where available, pixel-accurate screenshots):
   partial; trusted `Input` events are used where supported.
 - **Deterministic lifecycle:** on-demand spawn, explicit timeouts,
   `close()` terminates target, socket, and process.
+- **Upper layer:** typed `evaluate_any`, `wait_for_function`, network
+  idle + log, multi-page sessions (Lightpanda), and a stdio JSON
+  helper (`helper/`) for non-V agent tools.
 
 ## Examples & tests
 
@@ -96,6 +99,8 @@ v -o /tmp/smoke examples/m1_smoke && /tmp/smoke             # example.com basics
 v -o /tmp/scrape examples/scraping && /tmp/scrape           # live-site scraping
 v -o /tmp/form examples/form_submit && /tmp/form            # fill + submit, DOM-verified
 VPANDA_BACKEND=chromium /tmp/cross_backend                  # same checks, Chromium
+/tmp/multipage                                              # two pages at once (Lightpanda)
+printf '%s\n' '{"id":1,"op":"launch"}' '{"id":2,"op":"close"}' | /tmp/vpanda-helper  # stdio helper smoke
 ```
 
 On Termux/proot with a locally built V (no bundled `libgc.a`), pass
@@ -113,7 +118,8 @@ On Termux/proot with a locally built V (no bundled `libgc.a`), pass
   use Chromium for pixel-accurate captures.
 - Lightpanda CDP coverage is incomplete (`Input`, `PDF`, `Emulation`,
   parts of `DOM`); synthetic JS events are not trusted input.
-- One tracked page per `Browser`; no `ElementHandle` type yet.
+- Multi-page sessions are Lightpanda-only for now (Chromium connections
+  are page-scoped); no `ElementHandle` type yet.
 
 ## License
 

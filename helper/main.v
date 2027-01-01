@@ -1,0 +1,264 @@
+// vpanda-helper: jembatan stdio JSON untuk konsumen non-V (tool agent
+// TypeScript/Python/dll). Satu request JSON per baris di stdin, satu
+// respons JSON per baris di stdout. Protokol:
+//
+//   {"id":1,"op":"launch","backend":"chromium"}
+//   {"id":2,"op":"new_page"}                       -> {"result":{"page":1}}
+//   {"id":3,"op":"goto","page":1,"url":"https://example.com"}
+//   {"id":4,"op":"evaluate_any","page":1,"expr":"document.title"}
+//   {"id":5,"op":"close"}
+//
+// Respons sukses: {"id":N,"ok":true,"result":...}
+// Respons gagal:  {"id":N,"ok":false,"error":"..."}
+// Browser dibuka sekali (op launch) dan ditutup oleh op close atau EOF.
+import json2
+import vpanda
+
+struct Helper {
+mut:
+	browser  &vpanda.Browser = unsafe { nil }
+	pages    map[int]&vpanda.Page
+	next_page int
+	done     bool
+}
+
+fn req_str(m map[string]json2.Any, key string) string {
+	v := m[key] or { json2.null }
+	return match v {
+		string { v }
+		else { '' }
+	}
+}
+
+fn req_int(m map[string]json2.Any, key string) int {
+	v := m[key] or { json2.null }
+	return match v {
+		int { v }
+		i64 { int(v) }
+		f64 { int(v) }
+		else { 0 }
+	}
+}
+
+fn any_str(v json2.Any) string {
+	return match v {
+		string { v }
+		else { json2.encode(v, json2.EncoderOptions{}) }
+	}
+}
+
+fn (mut h Helper) page_of(m map[string]json2.Any) !&vpanda.Page {
+	id := req_int(m, 'page')
+	p := h.pages[id] or { return error('page tidak dikenal: ${id}') }
+	return p
+}
+
+fn (mut h Helper) handle(req map[string]json2.Any) !json2.Any {
+	op := req_str(req, 'op')
+	match op {
+		'launch' {
+			if !isnil(h.browser) {
+				return error('browser sudah launch')
+			}
+			backend := if req_str(req, 'backend') == 'chromium' {
+				vpanda.BackendKind.chromium
+			} else {
+				vpanda.BackendKind.lightpanda
+			}
+			h.browser = vpanda.launch_with(vpanda.LaunchOptions{
+				backend: backend
+			})!
+			return json2.Any(map[string]json2.Any{
+				'backend': if backend == .chromium { 'chromium' } else { 'lightpanda' }
+			})
+		}
+		'new_page' {
+			mut b := h.browser
+			if isnil(b) {
+				return error('browser belum launch')
+			}
+			page := b.new_page()!
+			h.next_page++
+			h.pages[h.next_page] = page
+			return json2.Any(map[string]json2.Any{
+				'page': h.next_page
+			})
+		}
+		'goto' {
+			mut p := h.page_of(req)!
+			p.goto(req_str(req, 'url'))!
+			return json2.Any(map[string]json2.Any{
+				'url': req_str(req, 'url')
+			})
+		}
+		'content' {
+			mut p := h.page_of(req)!
+			return json2.Any(p.content()!)
+		}
+		'text' {
+			mut p := h.page_of(req)!
+			return json2.Any(p.text()!)
+		}
+		'evaluate_string' {
+			mut p := h.page_of(req)!
+			return json2.Any(p.evaluate_string(req_str(req, 'expr'))!)
+		}
+		'evaluate_any' {
+			mut p := h.page_of(req)!
+			return p.evaluate_any(req_str(req, 'expr'))!
+		}
+		'click' {
+			mut p := h.page_of(req)!
+			p.click(req_str(req, 'selector'))!
+			return json2.null
+		}
+		'type_text' {
+			mut p := h.page_of(req)!
+			p.type_text(req_str(req, 'selector'), req_str(req, 'text'))!
+			return json2.null
+		}
+		'wait_for_selector' {
+			mut p := h.page_of(req)!
+			p.wait_for_selector(req_str(req, 'selector'))!
+			return json2.null
+		}
+		'wait_for_function' {
+			mut p := h.page_of(req)!
+			p.wait_for_function(req_str(req, 'expr'))!
+			return json2.null
+		}
+		'wait_for_network_idle' {
+			mut p := h.page_of(req)!
+			quiet := req_int(req, 'quiet_ms')
+			p.wait_for_network_idle(if quiet > 0 { quiet } else { 300 })!
+			return json2.null
+		}
+		'screenshot' {
+			mut p := h.page_of(req)!
+			n := p.screenshot(req_str(req, 'path'))!
+			return json2.Any(map[string]json2.Any{
+				'bytes': n
+			})
+		}
+		'network_log' {
+			mut b := h.browser
+			if isnil(b) {
+				return error('browser belum launch')
+			}
+			mut entries := []json2.Any{}
+			for e in b.network_log() {
+				entries << json2.Any(map[string]json2.Any{
+					'request_id':    e.request_id
+					'url':           e.url
+					'method':        e.method
+					'status':        e.status
+					'mime_type':     e.mime_type
+					'resource_type': e.resource_type
+				})
+			}
+			return json2.Any(map[string]json2.Any{
+				'entries': entries
+			})
+		}
+		'close_page' {
+			mut p := h.page_of(req)!
+			p.close()!
+			id := req_int(req, 'page')
+			h.pages.delete(id)
+			return json2.null
+		}
+		'close' {
+			h.done = true
+			return json2.null
+		}
+		else {
+			return error('op tidak dikenal: ${op}')
+		}
+	}
+}
+
+fn C.write(fd int, buf voidptr, count u64) i64
+
+fn respond(id int, ok bool, result json2.Any, err_msg string) {
+	mut m := map[string]json2.Any{
+		'id': id
+		'ok': ok
+	}
+	if ok {
+		m['result'] = result
+	} else {
+		m['error'] = err_msg
+	}
+	line := json2.encode(m, json2.EncoderOptions{}) + '\n'
+	// Tulis langsung ke fd 1 (tanpa buffering stdio) supaya agen
+	// interaktif menerima respons per baris tanpa menunggu flush.
+	mut sent := 0
+	for sent < line.len {
+		n := unsafe { C.write(1, line.str + sent, u64(line.len - sent)) }
+		if n <= 0 {
+			panic('gagal menulis respons helper')
+		}
+		sent += int(n)
+	}
+}
+
+fn C.read(fd int, buf voidptr, count u64) i64
+
+fn read_stdin_line() (string, bool) {
+	mut buf := []u8{}
+	for {
+		mut byte := u8(0)
+		n := unsafe { C.read(0, &byte, 1) }
+		if n <= 0 {
+			return buf.bytestr(), true
+		}
+		if byte == 10 {
+			return buf.bytestr(), false
+		}
+		if byte != 13 {
+			buf << byte
+		}
+	}
+}
+
+fn main() {
+	mut h := Helper{
+		pages: {}
+	}
+	for {
+		line, eof := read_stdin_line()
+		if line.len > 0 {
+			decoded := json2.decode[json2.Any](line, json2.DecoderOptions{}) or {
+				respond(0, false, json2.null, 'request bukan JSON valid')
+				if eof {
+					break
+				}
+				continue
+			}
+			if decoded is map[string]json2.Any {
+				req := decoded.clone()
+				id := req_int(req, 'id')
+				mut ok := true
+				result := h.handle(req) or {
+					ok = false
+					respond(id, false, json2.null, err.msg())
+					json2.Any(json2.null)
+				}
+				if ok {
+					respond(id, true, result, '')
+				}
+				if h.done {
+					break
+				}
+			} else {
+				respond(0, false, json2.null, 'request bukan objek JSON')
+			}
+		}
+		if eof {
+			break
+		}
+	}
+	if !isnil(h.browser) {
+		h.browser.close() or { eprintln('close gagal: ${err}') }
+	}
+}

@@ -28,6 +28,17 @@ pub:
 	cache_dir       string // '' → ~/.cache/vpanda
 }
 
+// NetworkEntry adalah satu entri log jaringan (dari event responseReceived).
+pub struct NetworkEntry {
+pub mut:
+	request_id    string
+	url           string
+	method        string
+	status        int
+	mime_type     string
+	resource_type string
+}
+
 pub struct Browser {
 pub mut:
 	backend     BackendKind
@@ -37,11 +48,14 @@ pub mut:
 	binary      string
 	port        int
 	profile_dir string // direktori profil Chromium sementara ('' untuk Lightpanda)
-	target_id   string // target terakhir dari new_page (cakupan M1: satu halaman)
+	targets     []string // semua target halaman yang dibuat (Lightpanda: per halaman)
 	next_id     int
 	call_timeout_ms int = 30000
 	events      Demux // event yang disela saat menunggu respons, untuk wait_* M1/M2
 	notes       []string
+	inflight    map[string]bool // request jaringan yang belum selesai (network idle)
+	net_pending map[string]NetworkEntry
+	net_log     []NetworkEntry
 }
 
 fn free_port() !int {
@@ -167,6 +181,8 @@ pub fn launch_with(opts LaunchOptions) !&Browser {
 		binary:          binary
 		port:            port
 		call_timeout_ms: opts.timeout_ms
+		inflight:        {}
+		net_pending:     {}
 	}
 }
 
@@ -274,6 +290,10 @@ fn launch_chromium(opts LaunchOptions) !&Browser {
 		return error('koneksi WebSocket CDP chromium gagal: ${err}')
 	}
 
+	mut targets := []string{}
+	if target.id != '' {
+		targets << target.id
+	}
 	return &Browser{
 		backend:         .chromium
 		transport:       transport
@@ -285,8 +305,10 @@ fn launch_chromium(opts LaunchOptions) !&Browser {
 		binary:          binary
 		port:            port
 		profile_dir:     profile
-		target_id:       target.id
+		targets:         targets
 		call_timeout_ms: opts.timeout_ms
+		inflight:        {}
+		net_pending:     {}
 	}
 }
 
@@ -339,8 +361,11 @@ pub fn (mut b Browser) call_raw(method string, params json2.Any, session_id stri
 
 // probe_domains memperbarui capability efektif dari enable runtime
 // terhadap binary yang sedang berjalan; hasilnya dicatat di notes.
+// Domain Input tidak di-probe lewat enable: CDP memang tidak punya
+// perintah Input.enable (Chromium pun menolaknya) — dukungannya diambil
+// dari tabel deklarasi backend (Lightpanda: tidak ada; Chromium: ada).
 fn (mut b Browser) probe_domains(session_id string) {
-	for domain in ['Runtime', 'DOM', 'Input', 'Network'] {
+	for domain in ['Runtime', 'DOM', 'Network'] {
 		mut ok := false
 		mut detail := ''
 		if f := b.call_raw('${domain}.enable', json2.null, session_id, 2000) {
@@ -358,12 +383,106 @@ fn (mut b Browser) probe_domains(session_id string) {
 	}
 }
 
+// pump_events menunggu satu frame masuk sampai timeout_ms dan
+// mengantrekannya ke events (untuk pemompaan di luar call_cdp, mis.
+// wait_for_network_idle). Timeout/koneksi putus = false, bukan error.
+fn (mut b Browser) pump_events(timeout_ms int) bool {
+	raw := b.transport.recv_timeout(timeout_ms) or { return false }
+	frame := classify_frame(raw) or { return true }
+	b.events.pending << frame
+	return true
+}
+
+fn (mut b Browser) handle_network_event(frame Frame) {
+	params_any := frame.event_params()
+	if params_any is map[string]json2.Any {
+		pm := params_any.clone()
+		rid := str_of(any_at(pm, 'requestId'))
+		match frame.event_method() {
+			'Network.requestWillBeSent' {
+				mut url := ''
+				mut method := ''
+				req_any := any_at(pm, 'request')
+				if req_any is map[string]json2.Any {
+					rm := req_any.clone()
+					url = str_of(any_at(rm, 'url'))
+					method = str_of(any_at(rm, 'method'))
+				}
+				if rid != '' {
+					b.inflight[rid] = true
+					b.net_pending[rid] = NetworkEntry{
+						request_id: rid
+						url:        url
+						method:     method
+					}
+				}
+			}
+			'Network.responseReceived' {
+				mut e := NetworkEntry{
+					request_id: rid
+				}
+				if rid in b.net_pending {
+					e = b.net_pending[rid]
+				}
+				resp_any := any_at(pm, 'response')
+				if resp_any is map[string]json2.Any {
+					sm := resp_any.clone()
+					if e.url == '' {
+						e.url = str_of(any_at(sm, 'url'))
+					}
+					e.status = int_of(any_at(sm, 'status'))
+					e.mime_type = str_of(any_at(sm, 'mimeType'))
+				}
+				e.resource_type = str_of(any_at(pm, 'type'))
+				if rid != '' {
+					b.net_pending[rid] = e
+				}
+				b.net_log << e
+			}
+			'Network.loadingFinished', 'Network.loadingFailed' {
+				if rid in b.inflight {
+					b.inflight.delete(rid)
+				}
+				if rid in b.net_pending {
+					b.net_pending.delete(rid)
+				}
+			}
+			else {}
+		}
+	}
+}
+
+// process_network_events memproses event Network.* yang terantre di
+// events menjadi pelacakan inflight + log, dan membuangnya dari antrean.
+// Urutan maju wajib dipertahankan: loadingFinished yang diproses sebelum
+// requestWillBeSent-nya akan meninggalkan inflight tak terbersihkan.
+fn (mut b Browser) process_network_events() {
+	mut i := 0
+	for i < b.events.pending.len {
+		frame := b.events.pending[i]
+		if !frame.is_response() && frame.event_method().starts_with('Network.') {
+			b.handle_network_event(frame)
+			b.events.pending.delete(i)
+		} else {
+			i++
+		}
+	}
+}
+
+// network_log mengembalikan entri jaringan yang teramati sejauh ini
+// (event yang terantre saat panggilan/wait diproses lebih dulu).
+pub fn (mut b Browser) network_log() []NetworkEntry {
+	b.process_network_events()
+	return b.net_log
+}
+
 // new_page: Lightpanda lewat createTarget+attach flatten; Chromium
 // langsung memakai target halaman dari /json/list (session ''). Page.enable
 // wajib; domain lain di-probe runtime dan capability efektif diperbarui.
 pub fn (mut b Browser) new_page() !&Page {
 	timeout := b.call_timeout_ms
 	mut session_id := ''
+	mut page_target := ''
 	if b.backend != .chromium {
 		created := b.call_cdp('target', 'Target.createTarget', json2.Any(map[string]json2.Any{
 			'url': 'about:blank',
@@ -380,7 +499,10 @@ pub fn (mut b Browser) new_page() !&Page {
 		if session_id == '' || session_id == 'null' {
 			return error('Target.attachToTarget tidak mengembalikan sessionId')
 		}
-		b.target_id = target_id
+		b.targets << target_id
+		page_target = target_id
+	} else if b.targets.len > 0 {
+		page_target = b.targets[0]
 	}
 
 	b.call_cdp('page', 'Page.enable', json2.null, session_id, timeout)!
@@ -390,6 +512,7 @@ pub fn (mut b Browser) new_page() !&Page {
 	return &Page{
 		browser:    b
 		session_id: session_id
+		target_id:  page_target
 	}
 }
 
@@ -397,13 +520,17 @@ pub fn (mut b Browser) new_page() !&Page {
 // meski langkah sebelumnya gagal; error pertama dilaporkan di akhir.
 pub fn (mut b Browser) close() ! {
 	mut first_err := ''
-	if b.backend != .chromium && b.target_id != '' {
-		if f := b.call_cdp('target', 'Target.closeTarget', json2.Any(map[string]json2.Any{
-			'targetId': b.target_id,
-		}), '', 2000) {
-			assert f.is_response()
-		} else {
-			first_err = 'Target.closeTarget: ${err}'
+	if b.backend != .chromium {
+		for target in b.targets {
+			if f := b.call_cdp('target', 'Target.closeTarget', json2.Any(map[string]json2.Any{
+				'targetId': target,
+			}), '', 2000) {
+				assert f.is_response()
+			} else {
+				if first_err == '' {
+					first_err = 'Target.closeTarget ${target}: ${err}'
+				}
+			}
 		}
 	}
 	if !isnil(b.transport) {

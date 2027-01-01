@@ -37,6 +37,8 @@ jobs:
           v -cc clang -d use_bundled_libgc -o /tmp/form_submit examples/form_submit
           v -cc clang -d use_bundled_libgc -o /tmp/cross_backend examples/cross_backend
           v -cc clang -d use_bundled_libgc -o /tmp/screenshot examples/screenshot
+          v -cc clang -d use_bundled_libgc -o /tmp/multipage examples/multipage
+          v -cc clang -d use_bundled_libgc -o /tmp/vpanda-helper helper
 
       - name: Install pinned Lightpanda
         run: |
@@ -59,6 +61,16 @@ jobs:
         run: |
           VPANDA_SCREENSHOT_PATH=/tmp/shot-lp.png /tmp/screenshot | tee /tmp/shot-lp.log; grep -q 'SCREENSHOT_OK backend=lightpanda' /tmp/shot-lp.log
 
+      - name: Multipage example (Lightpanda)
+        run: |
+          /tmp/multipage | tee /tmp/multipage-lp.log; grep -q 'MULTIPAGE_OK' /tmp/multipage-lp.log
+
+      - name: Helper stdio smoke (Lightpanda)
+        run: |
+          printf '%s\n' '{"id":1,"op":"launch"}' '{"id":2,"op":"new_page"}' '{"id":3,"op":"goto","page":1,"url":"https://example.com"}' '{"id":4,"op":"evaluate_any","page":1,"expr":"document.title"}' '{"id":5,"op":"wait_for_network_idle","page":1,"quiet_ms":300}' '{"id":6,"op":"network_log"}' '{"id":7,"op":"close"}' | /tmp/vpanda-helper | tee /tmp/helper.log
+          grep -q '"result":"Example Domain"' /tmp/helper.log
+          grep -q '"ok":true' /tmp/helper.log
+
       - name: Install Chrome
         run: |
           curl -L -o /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
@@ -72,3 +84,11 @@ jobs:
       - name: Screenshot example (Chromium)
         run: |
           VPANDA_BACKEND=chromium VPANDA_SCREENSHOT_PATH=/tmp/shot-ch.png /tmp/screenshot | tee /tmp/shot-ch.log; grep -q 'SCREENSHOT_OK backend=chromium' /tmp/shot-ch.log
+
+      - name: Form example (Chromium, native Input path)
+        run: |
+          VPANDA_BACKEND=chromium /tmp/form_submit | tee /tmp/form-ch.log; grep -q 'FORM_OK' /tmp/form-ch.log; grep -q 'BACKEND: chromium' /tmp/form-ch.log
+
+      - name: Multipage example (Chromium, documented skip)
+        run: |
+          VPANDA_BACKEND=chromium /tmp/multipage | tee /tmp/multipage-ch.log; grep -q 'MULTIPAGE_SKIPPED backend=chromium' /tmp/multipage-ch.log
