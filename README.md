@@ -70,8 +70,8 @@ The VPM install above provides the library only (VPM has no
 post-install hooks); the helper executable is an optional add-on for
 agent integrations, not needed by V programs.
 
-First-class consumer: OpenCode's `builder_webfetch` (builder plugin)
-renders challenged pages through this helper when it finds the binary
+First-class consumer: OpenCode's [`builder_webfetch`](https://github.com/MinatoAka/builder)
+(builder plugin) renders challenged pages through this helper when it finds the binary
 (option `vpandaHelperPath` → env `BUILDER_VPANDA_HELPER` → PATH →
 `~/.local/bin`), falling open to its own TS CDP Lightpanda client on
 helper failure, and to the helper's Chromium backend as a last resort
