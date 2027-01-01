@@ -99,7 +99,11 @@ Measured 2027-01-01 on the development phone (Termux/arm64) with
 | Backend | Launch | New page | Engine RSS (main process) |
 |---|---|---|---|
 | Lightpanda | ~0.23 s | ~0.08 s | ~9 MB at launch, ~22 MB after navigation |
-| Chromium 159 | 1.8–2.7 s | ~0.6–0.7 s | ~178 MB at launch, ~189 MB after navigation |
+| Chromium 159 | 1.8–2.7 s | ~0.6–0.7 s | ~178 MB at launch, ~191 MB after navigation |
+
+<p align="center">
+  <img src="assets/measure-chart.svg" alt="Bar charts of measured launch time and engine RSS after navigation: Lightpanda (~0.23 s, ~21 MB) versus Chromium (~2.4 s, ~191 MB main process) on Termux/arm64" width="780">
+</p>
 
 Lightpanda is a single process; Chromium's figure excludes its
 child/renderer processes, so its real footprint is higher. These are
