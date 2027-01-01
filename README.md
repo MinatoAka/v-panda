@@ -14,6 +14,7 @@
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue.svg"></a>
   <a href="releases"><img alt="Version: 0.3.0" src="https://img.shields.io/badge/Version-0.3.0-blueviolet"></a>
   <a href="https://lightpanda.io"><img alt="Engine: Lightpanda via CDP" src="https://img.shields.io/badge/Engine-Lightpanda%20via%20CDP-lightgrey"></a>
+  <a href="https://saweria.co/AKaAturDompet"><img src="https://img.shields.io/badge/Support-Saweria-orange" alt="Support via Saweria"></a>
 </p>
 
 A client-side CDP intervention pipeline routes every call to the best
