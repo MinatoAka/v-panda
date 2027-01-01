@@ -392,6 +392,25 @@ pub fn (mut p Page) close() ! {
 	p.target_id = ''
 }
 
+// emulate_color_scheme menetapkan skema warna teremulasi
+// (Emulation.setEmulatedMedia prefers-color-scheme). Backend tanpa
+// domain Emulation menghasilkan error capability yang jelas.
+pub fn (mut p Page) emulate_color_scheme(scheme string) ! {
+	if scheme != 'light' && scheme != 'dark' && scheme != 'no-preference' {
+		return error('skema warna tidak valid: ${scheme} (pakai light|dark|no-preference)')
+	}
+	mut b := p.browser
+	mut feature := map[string]json2.Any{}
+	feature['name'] = 'prefers-color-scheme'
+	feature['value'] = scheme
+	mut features := []json2.Any{}
+	features << json2.Any(feature)
+	params := json2.Any(map[string]json2.Any{
+		'features': features
+	})
+	b.call_cdp('emulate', 'Emulation.setEmulatedMedia', params, p.session_id, b.call_timeout_ms)!
+}
+
 // wait_for_selector menunggu elemen muncul: polling evaluate `querySelector`
 // sampai timeout — dirakit dari pola yang tersedia di semua backend,
 // bukan bergantung pada satu domain event.

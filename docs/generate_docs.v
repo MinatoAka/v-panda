@@ -63,6 +63,7 @@ fn stable_titles() map[string]bool {
 		'pub fn (mut p Page) evaluate_any(expression string) !json2.Any': true
 		'pub fn (mut p Page) wait_for_function(expression string) !':     true
 		'pub fn (mut p Page) wait_for_network_idle(quiet_ms int) !':      true
+		'pub fn (mut p Page) emulate_color_scheme(scheme string) !':      true
 		'pub fn (mut p Page) close() !':                                  true
 	}
 }

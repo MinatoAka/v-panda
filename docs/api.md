@@ -251,6 +251,12 @@ close menutup halaman ini saja (Target.closeTarget untuk Lightpanda).
 Backend Chromium memakai koneksi page-scoped: menutup halaman berarti
 menutup browser — error jelas, pakai browser.close().
 
+#### `pub fn (mut p Page) emulate_color_scheme(scheme string) !`
+
+emulate_color_scheme menetapkan skema warna teremulasi
+(Emulation.setEmulatedMedia prefers-color-scheme). Backend tanpa
+domain Emulation menghasilkan error capability yang jelas.
+
 #### `pub fn (mut p Page) wait_for_selector(selector string) !`
 
 wait_for_selector menunggu elemen muncul: polling evaluate `querySelector`

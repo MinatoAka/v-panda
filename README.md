@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/MinatoAka/v-panda/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/MinatoAka/v-panda/ci.yml?branch=main"></a>
   <img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue.svg">
-  <img alt="Version: 0.2.1" src="https://img.shields.io/badge/Version-0.2.1-blueviolet">
+  <img alt="Version: 0.2.2" src="https://img.shields.io/badge/Version-0.2.2-blueviolet">
   <img alt="Engine: Lightpanda via CDP" src="https://img.shields.io/badge/Engine-Lightpanda%20via%20CDP-lightgrey">
 </p>
 

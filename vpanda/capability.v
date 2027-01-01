@@ -45,11 +45,12 @@ pub fn lightpanda_capability() Capability {
 	return Capability{
 		backend: .lightpanda
 		domains: {
-			'Page':    true
-			'Runtime': true
-			'DOM':     false
-			'Input':   false
-			'Network': false
+			'Page':      true
+			'Runtime':   true
+			'DOM':       false
+			'Input':     false
+			'Network':   false
+			'Emulation': false
 		}
 		screenshot: true
 	}
@@ -61,11 +62,12 @@ pub fn chromium_capability() Capability {
 	return Capability{
 		backend: .chromium
 		domains: {
-			'Page':    true
-			'Runtime': true
-			'DOM':     true
-			'Input':   true
-			'Network': true
+			'Page':      true
+			'Runtime':   true
+			'DOM':       true
+			'Input':     true
+			'Network':   true
+			'Emulation': true
 		}
 		screenshot: true
 	}
@@ -106,6 +108,12 @@ pub fn route_for(cap Capability, facade_method string) Route {
 			}
 			if cap.supports('Runtime') {
 				return .evaluate
+			}
+			return .unsupported
+		}
+		'emulate' {
+			if cap.supports('Emulation') {
+				return .native
 			}
 			return .unsupported
 		}

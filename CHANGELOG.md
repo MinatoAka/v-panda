@@ -32,6 +32,10 @@ CI fails when it drifts.
   main-process only. Numbers recorded in the README (with a chart in
   `assets/measure-chart.svg` generated from the measured runs); CI
   runs the measurement on both backends.
+- `emulate_color_scheme` (Emulation domain where supported; a clear
+  capability error on Lightpanda). Verified end-to-end through the
+  stdio helper with a builder-style extraction flow (structured
+  evaluate, network idle/log, screenshot) against a live site.
 - Fix: capability probing no longer probes `Input` via `.enable`
   (CDP has no such command on either backend); Input support comes
   from the backend declaration, enabling the native Chromium input

@@ -127,6 +127,11 @@ fn (mut h Helper) handle(req map[string]json2.Any) !json2.Any {
 			p.wait_for_function(req_str(req, 'expr'))!
 			return json2.null
 		}
+		'emulate_color_scheme' {
+			mut p := h.page_of(req)!
+			p.emulate_color_scheme(req_str(req, 'scheme'))!
+			return json2.null
+		}
 		'wait_for_network_idle' {
 			mut p := h.page_of(req)!
 			quiet := req_int(req, 'quiet_ms')
