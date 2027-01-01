@@ -36,14 +36,21 @@ pub:
 }
 
 // NetworkEntry is one network log entry (from a responseReceived event).
+// headers holds only the security-relevant response headers (filtered
+// like builder's CDP client); set-cookie is split into names/attrs
+// without values.
 pub struct NetworkEntry {
 pub mut:
-	request_id    string
-	url           string
-	method        string
-	status        int
-	mime_type     string
-	resource_type string
+	request_id      string
+	url             string
+	method          string
+	status          int
+	mime_type       string
+	resource_type   string
+	headers         map[string]string
+	set_cookie_names []string
+	set_cookie_attrs []string
+	timestamp       f64
 }
 
 pub struct Browser {
@@ -522,6 +529,44 @@ fn (mut b Browser) pump_events(timeout_ms int) bool {
 	return true
 }
 
+// split_set_cookie splits a combined Set-Cookie header value at commas
+// that start a new cookie (token followed by '='), leaving commas inside
+// attribute values (e.g. Expires dates) intact.
+fn split_set_cookie(value string) []string {
+	mut parts := []string{}
+	mut start := 0
+	bytes := value.bytes()
+	mut i := 0
+	for i < bytes.len {
+		if bytes[i] == 44 {
+			mut j := i + 1
+			for j < bytes.len && (bytes[j] == 32 || bytes[j] == 9) {
+				j++
+			}
+			mut k := j
+			for k < bytes.len && bytes[k] != 44 && bytes[k] != 59 && bytes[k] != 61
+				&& bytes[k] != 32 && bytes[k] != 9 {
+				k++
+			}
+			if k > j && k < bytes.len && bytes[k] == 61 {
+				seg := value[start..i].trim_space()
+				if seg != '' {
+					parts << seg
+				}
+				start = i + 1
+				i = k
+				continue
+			}
+		}
+		i++
+	}
+	tail := value[start..].trim_space()
+	if tail != '' {
+		parts << tail
+	}
+	return parts
+}
+
 fn (mut b Browser) handle_network_event(frame Frame) {
 	params_any := frame.event_params()
 	if params_any is map[string]json2.Any {
@@ -561,6 +606,29 @@ fn (mut b Browser) handle_network_event(frame Frame) {
 					}
 					e.status = int_of(any_at(sm, 'status'))
 					e.mime_type = str_of(any_at(sm, 'mimeType'))
+					e.timestamp = float_of(any_at(pm, 'timestamp'))
+					hdrs_any := any_at(sm, 'headers')
+					if hdrs_any is map[string]json2.Any {
+						hm := hdrs_any.clone()
+						mut filtered := map[string]string{}
+						for hk, hv in hm {
+							lk := hk.to_lower()
+							if lk.starts_with('content-security')
+								|| lk in ['strict-transport-security', 'x-content-type-options', 'x-frame-options', 'referrer-policy', 'permissions-policy', 'cross-origin-resource-policy'] {
+								filtered[lk] = str_of(hv)
+							}
+							if lk == 'set-cookie' {
+								for c in split_set_cookie(str_of(hv)) {
+									name := c.split('=')[0].trim_space()
+									if name != '' {
+										e.set_cookie_names << name
+										e.set_cookie_attrs << c.split(';')[0].trim_space()
+									}
+								}
+							}
+						}
+						e.headers = filtered
+					}
 				}
 				e.resource_type = str_of(any_at(pm, 'type'))
 				if rid != '' {

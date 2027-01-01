@@ -85,6 +85,7 @@ fn (mut h Helper) handle(req map[string]json2.Any) !json2.Any {
 			}
 			h.browser = vpanda.launch_with(vpanda.LaunchOptions{
 				backend: backend
+				binary:  req_str(req, 'binary')
 			})!
 			return json2.Any(map[string]json2.Any{
 				'backend': if backend == .chromium { 'chromium' } else { 'lightpanda' }
@@ -198,13 +199,29 @@ fn (mut h Helper) handle(req map[string]json2.Any) !json2.Any {
 			}
 			mut entries := []json2.Any{}
 			for e in b.network_log() {
+				mut hm := map[string]json2.Any{}
+				for hk, hv in e.headers {
+					hm[hk] = hv
+				}
+				mut names := []json2.Any{}
+				for n in e.set_cookie_names {
+					names << json2.Any(n)
+				}
+				mut attrs := []json2.Any{}
+				for a in e.set_cookie_attrs {
+					attrs << json2.Any(a)
+				}
 				entries << json2.Any(map[string]json2.Any{
-					'request_id':    e.request_id
-					'url':           e.url
-					'method':        e.method
-					'status':        e.status
-					'mime_type':     e.mime_type
-					'resource_type': e.resource_type
+					'request_id':       e.request_id
+					'url':              e.url
+					'method':           e.method
+					'status':           e.status
+					'mime_type':        e.mime_type
+					'resource_type':    e.resource_type
+					'headers':          hm
+					'set_cookie_names': names
+					'set_cookie_attrs': attrs
+					'timestamp':        e.timestamp
 				})
 			}
 			return json2.Any(map[string]json2.Any{

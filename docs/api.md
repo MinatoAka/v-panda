@@ -66,16 +66,23 @@ auto_recover bool = true
 #### `pub struct NetworkEntry`
 
 NetworkEntry is one network log entry (from a responseReceived event).
+headers holds only the security-relevant response headers (filtered
+like builder's CDP client); set-cookie is split into names/attrs
+without values.
 
 ```v
 pub struct NetworkEntry {
 pub mut:
-request_id    string
-url           string
-method        string
-status        int
-mime_type     string
-resource_type string
+request_id      string
+url             string
+method          string
+status          int
+mime_type       string
+resource_type   string
+headers         map[string]string
+set_cookie_names []string
+set_cookie_attrs []string
+timestamp       f64
 }
 ```
 

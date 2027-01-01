@@ -50,6 +50,11 @@ CI fails when it drifts.
 - Documentation language: all source doc comments and error messages
   translated to English (the generated `docs/api.md` is now fully
   English); README/examples aligned.
+- Agent-tool migration parity: `NetworkEntry` now carries filtered
+  security headers, set-cookie names/attrs (values never stored), and
+  timestamps; the stdio helper's `launch` op accepts a `binary` field.
+  Builder gains an opt-in vpanda-helper transport for its Lightpanda
+  webfetch path (default off; its TS CDP path unchanged).
 - Session recovery: when the engine is killed mid-flight (LMK/crash),
   `auto_recover` (default on) relaunches it, recreates registered
   pages, reloads each page's last URL, and retries the failed call
