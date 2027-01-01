@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/MinatoAka/v-panda/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/MinatoAka/v-panda/ci.yml?branch=main"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue.svg"></a>
-  <a href="releases"><img alt="Version: 0.7.2" src="https://img.shields.io/badge/Version-0.7.2-blueviolet"></a>
+  <a href="releases"><img alt="Version: 0.7.3" src="https://img.shields.io/badge/Version-0.7.3-blueviolet"></a>
   <a href="https://lightpanda.io"><img alt="Engine: Lightpanda via CDP" src="https://img.shields.io/badge/Engine-Lightpanda%20via%20CDP-lightgrey"></a>
   <a href="https://saweria.co/AKaAturDompet"><img src="https://img.shields.io/badge/Support-Saweria-orange" alt="Support via Saweria"></a>
 </p>
@@ -69,6 +69,15 @@ scripts/install-helper.sh   # downloads + verifies + installs to ~/.local/bin
 The VPM install above provides the library only (VPM has no
 post-install hooks); the helper executable is an optional add-on for
 agent integrations, not needed by V programs.
+
+First-class consumer: OpenCode's `builder_webfetch` (builder plugin)
+renders challenged pages through this helper when it finds the binary
+(option `vpandaHelperPath` → env `BUILDER_VPANDA_HELPER` → PATH →
+`~/.local/bin`), falling open to its own TS CDP Lightpanda client on
+helper failure, and to the helper's Chromium backend as a last resort
+when a Chromium binary exists. That fallback chain is the consumer's
+policy — the library and helper themselves stay neutral and never
+switch engines on their own.
 
 ## Quick start
 

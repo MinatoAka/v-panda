@@ -57,10 +57,12 @@ CI fails when it drifts.
 - Agent-tool migration parity: `NetworkEntry` now carries filtered
   security headers, set-cookie names/attrs (values never stored), and
   timestamps; the stdio helper's `launch` op accepts a `binary` field.
-  An opt-in vpanda-helper transport was spiked end-to-end in builder
-  (structured extraction, network log, screenshot) and then reverted
-  by owner decision to finish v-panda first; the helper retains the
-  full parity surface for that deferred migration.
+  Builder integrates the helper in its own design (v0.37.1+):
+  helper-first challenge rendering, fail-open to its TS CDP client,
+  Chromium via helper as last resort — active wherever the helper
+  binary is discoverable (verified live on Termux, including scraping
+  the owner's blog). v-panda itself stays neutral: engine choice and
+  any fallback chain are the consumer's explicit policy.
 - Helper distribution: prebuilt `vpanda-helper` binaries (linux
   x86_64/aarch64 + SHA-256 sidecars) attach to GitHub releases via the
   manual `Helper release assets` workflow, installed by
