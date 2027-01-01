@@ -26,6 +26,8 @@ CI fails when it drifts.
   sessions on Lightpanda (`Page.close`; Chromium reports a clear
   unsupported error), and a stdio JSON helper (`helper/`) so non-V
   agent tools can consume the library without writing a CDP wrapper.
+- Fix: default launch timeout raised 10 s → 30 s (a loaded Chromium
+  occasionally exceeds 10 s to expose `/json/list` in CI).
 - Measured on the development phone (Termux/arm64, `examples/measure`):
   Lightpanda launches in ~0.23 s at ~9 MB RSS (~22 MB after navigating
   to example.com); Chromium 159 launches in 1.8–2.7 s at ~178 MB RSS
