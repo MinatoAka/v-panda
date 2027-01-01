@@ -66,4 +66,4 @@ jobs:
 
       - name: Screenshot example (Chromium)
         run: |
-          VPANDA_SCREENSHOT_PATH=/tmp/shot-ch.png /tmp/screenshot | tee /tmp/shot-ch.log; grep -q 'SCREENSHOT_OK backend=chromium' /tmp/shot-ch.log
+          VPANDA_BACKEND=chromium VPANDA_SCREENSHOT_PATH=/tmp/shot-ch.png /tmp/screenshot | tee /tmp/shot-ch.log; grep -q 'SCREENSHOT_OK backend=chromium' /tmp/shot-ch.log
