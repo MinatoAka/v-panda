@@ -32,6 +32,7 @@ fn test_is_transport_dead_classification() {
 	}
 	assert b.is_transport_dead('WebSocket transport already closed')
 	assert b.is_transport_dead('connection reset by peer')
+	assert b.is_transport_dead('trying to write on a closed socket!')
 	assert !b.is_transport_dead('timeout waiting for a CDP frame after 30000ms')
 	assert !b.is_transport_dead('timeout waiting for CDP response Page.navigate after 30000ms')
 }

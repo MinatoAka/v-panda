@@ -356,8 +356,8 @@ fn (mut b Browser) is_transport_dead(msg string) bool {
 	if !isnil(b.transport) && b.transport.closed {
 		return true
 	}
-	return msg.contains('already closed') || msg.contains('broken pipe')
-		|| msg.contains('connection reset')
+	return msg.contains('already closed') || msg.contains('closed socket')
+		|| msg.contains('roken pipe') || msg.contains('connection reset')
 }
 
 // call_cdp sends one request; when the transport dies mid-flight
