@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/MinatoAka/v-panda/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/MinatoAka/v-panda/ci.yml?branch=main"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue.svg"></a>
-  <a href="releases"><img alt="Version: 0.7.0" src="https://img.shields.io/badge/Version-0.7.0-blueviolet"></a>
+  <a href="releases"><img alt="Version: 0.7.1" src="https://img.shields.io/badge/Version-0.7.1-blueviolet"></a>
   <a href="https://lightpanda.io"><img alt="Engine: Lightpanda via CDP" src="https://img.shields.io/badge/Engine-Lightpanda%20via%20CDP-lightgrey"></a>
   <a href="https://saweria.co/AKaAturDompet"><img src="https://img.shields.io/badge/Support-Saweria-orange" alt="Support via Saweria"></a>
 </p>
@@ -54,6 +54,21 @@ chmod +x ~/.local/bin/lightpanda   # on x86_64 use lightpanda-x86_64-linux inste
 Chromium (optional, for pixel-accurate screenshots): install it via
 your OS package manager and set `VPANDA_CHROMIUM` if not on PATH,
 or pass `LaunchOptions.binary`.
+
+### Helper binary (agent tools, optional)
+
+Non-V consumers (TypeScript/Python agent tools) drive the library
+through the stdio JSON helper — one prebuilt binary per platform,
+attached to each GitHub release:
+
+```sh
+scripts/install-helper.sh   # downloads + verifies + installs to ~/.local/bin
+# or build it yourself from a clone: v -o vpanda-helper helper
+```
+
+The VPM install above provides the library only (VPM has no
+post-install hooks); the helper executable is an optional add-on for
+agent integrations, not needed by V programs.
 
 ## Quick start
 

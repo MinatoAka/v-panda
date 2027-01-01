@@ -61,6 +61,12 @@ CI fails when it drifts.
   (structured extraction, network log, screenshot) and then reverted
   by owner decision to finish v-panda first; the helper retains the
   full parity surface for that deferred migration.
+- Helper distribution: prebuilt `vpanda-helper` binaries (linux
+  x86_64/aarch64 + SHA-256 sidecars) attach to GitHub releases via the
+  manual `Helper release assets` workflow, installed by
+  `scripts/install-helper.sh`. VPM module installs stay source-only
+  (no post-install hooks); the helper is the optional add-on for
+  non-V agent tools.
 - Session recovery: when the engine is killed mid-flight (LMK/crash),
   `auto_recover` (default on) relaunches it, recreates registered
   pages, reloads each page's last URL, and retries the failed call
