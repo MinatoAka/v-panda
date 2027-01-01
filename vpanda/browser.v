@@ -3,10 +3,10 @@ module vpanda
 // Browser: spawn the engine on demand (Lightpanda by default, Chromium
 // optional), connect the WS, create pages, and shut the process down
 // deterministically in close(). The pattern follows builder's proven
-// CDP path: Lightpanda via /json/version + Target.createTarget/attach
-// flatten (telemetry off); Chromium via the /json/list page target
-// directly. The effective capability is updated from runtime enable
-// probing, not version assumptions.
+// CDP path: both backends via /json/version + Target.createTarget/
+// attach flatten (Lightpanda telemetry off; Chromium headless with a
+// temporary profile). The effective capability is updated from runtime
+// enable probing, not version assumptions.
 
 import json2
 import net
@@ -207,33 +207,6 @@ pub fn launch_with(opts LaunchOptions) !&Browser {
 	}
 }
 
-struct PageTarget {
-pub:
-	ws_url string
-	id     string
-}
-
-fn parse_page_target(body string) PageTarget {
-	decoded := json2.decode[json2.Any](body, json2.DecoderOptions{}) or { return PageTarget{} }
-	if decoded is []json2.Any {
-		for item in decoded {
-			if item is map[string]json2.Any {
-				m := item.clone()
-				if str_of(any_at(m, 'type')) == 'page' {
-					ws := str_of(any_at(m, 'webSocketDebuggerUrl'))
-					if ws != '' && ws != 'null' {
-						return PageTarget{
-							ws_url: ws
-							id:     str_of(any_at(m, 'id'))
-						}
-					}
-				}
-			}
-		}
-	}
-	return PageTarget{}
-}
-
 fn resolve_chromium_binary(explicit string) string {
 	if explicit != '' {
 		return explicit
@@ -251,9 +224,10 @@ fn resolve_chromium_binary(explicit string) string {
 	return ''
 }
 
-// launch_chromium spawns headless Chromium and connects directly to
-// the page target from /json/list (unlike Lightpanda, which is always
-// browser-level + createTarget). Arguments follow builder's proven
+// launch_chromium spawns headless Chromium and connects at browser
+// level (from /json/version), exactly like Lightpanda: pages are made
+// with Target.createTarget + flatten attach in new_page, which is what
+// makes multi-page work here too. Arguments follow builder's proven
 // pattern for headless Chrome.
 fn launch_chromium(opts LaunchOptions) !&Browser {
 	binary := resolve_chromium_binary(opts.binary)
@@ -284,37 +258,33 @@ fn launch_chromium(opts LaunchOptions) !&Browser {
 	})
 	proc.run()
 
-	mut target := PageTarget{}
+	mut ws_url := ''
 	deadline := time.now().unix_milli() + i64(opts.launch_timeout_ms)
 	for time.now().unix_milli() < deadline {
 		if !proc.is_alive() {
 			os.rmdir_all(profile) or {}
 			return error('Chromium process (${binary}) exited before the CDP endpoint was ready')
 		}
-		if r := http.get('http://127.0.0.1:${port}/json/list') {
-			target = parse_page_target(r.body)
-			if target.ws_url != '' {
+		if r := http.get('http://127.0.0.1:${port}/json/version') {
+			ws_url = version_ws_url(r.body)
+			if ws_url != '' {
 				break
 			}
 		}
 		time.sleep(200 * time.millisecond)
 	}
-	if target.ws_url == '' {
+	if ws_url == '' {
 		kill_process(mut proc) or {}
 		os.rmdir_all(profile) or {}
-		return error('debugging endpoint http://127.0.0.1:${port}/json/list did not respond within ${opts.launch_timeout_ms}ms')
+		return error('debugging endpoint http://127.0.0.1:${port}/json/version did not respond within ${opts.launch_timeout_ms}ms')
 	}
 
-	mut transport := new_ws_transport(target.ws_url) or {
+	mut transport := new_ws_transport(ws_url) or {
 		kill_process(mut proc) or {}
 		os.rmdir_all(profile) or {}
 		return error('CDP WebSocket connection (chromium) failed: ${err}')
 	}
 
-	mut targets := []string{}
-	if target.id != '' {
-		targets << target.id
-	}
 	return &Browser{
 		backend:         .chromium
 		transport:       transport
@@ -326,7 +296,6 @@ fn launch_chromium(opts LaunchOptions) !&Browser {
 		binary:          binary
 		port:            port
 		profile_dir:     profile
-		targets:         targets
 		call_timeout_ms: opts.timeout_ms
 		inflight:        {}
 		net_pending:     {}
@@ -425,33 +394,24 @@ fn (mut b Browser) recover() ! {
 	timeout := b.call_timeout_ms
 	for i in 0 .. b.pages.len {
 		mut page := b.pages[i]
-		if b.backend == .chromium {
-			b.call_cdp_inner('page', 'Page.enable', json2.null, '', timeout)!
-			b.pipeline.capability = apply_probe(b.pipeline.capability, 'Page', true)
-			b.probe_domains('')
-			if page.last_url != '' {
-				page.goto(page.last_url)!
-			}
-		} else {
-			created := b.call_cdp_inner('target', 'Target.createTarget', json2.Any(map[string]json2.Any{
-				'url': 'about:blank',
-			}), '', timeout)!
-			tid := result_str(created, 'targetId')
-			attached := b.call_cdp_inner('target', 'Target.attachToTarget', json2.Any(map[string]json2.Any{
-				'targetId': tid
-				'flatten':  true,
-			}), '', timeout)!
-			new_sid := result_str(attached, 'sessionId')
-			b.session_map[page.session_id] = new_sid
-			page.session_id = new_sid
-			page.target_id = tid
-			b.targets << tid
-			b.call_cdp_inner('page', 'Page.enable', json2.null, new_sid, timeout)!
-			b.pipeline.capability = apply_probe(b.pipeline.capability, 'Page', true)
-			b.probe_domains(new_sid)
-			if page.last_url != '' {
-				page.goto(page.last_url)!
-			}
+		created := b.call_cdp_inner('target', 'Target.createTarget', json2.Any(map[string]json2.Any{
+			'url': 'about:blank',
+		}), '', timeout)!
+		tid := result_str(created, 'targetId')
+		attached := b.call_cdp_inner('target', 'Target.attachToTarget', json2.Any(map[string]json2.Any{
+			'targetId': tid
+			'flatten':  true,
+		}), '', timeout)!
+		new_sid := result_str(attached, 'sessionId')
+		b.session_map[page.session_id] = new_sid
+		page.session_id = new_sid
+		page.target_id = tid
+		b.targets << tid
+		b.call_cdp_inner('page', 'Page.enable', json2.null, new_sid, timeout)!
+		b.pipeline.capability = apply_probe(b.pipeline.capability, 'Page', true)
+		b.probe_domains(new_sid)
+		if page.last_url != '' {
+			page.goto(page.last_url)!
 		}
 	}
 }
@@ -673,38 +633,28 @@ pub fn (mut b Browser) network_log() []NetworkEntry {
 	return b.net_log
 }
 
-// new_page: Lightpanda via createTarget + flatten attach; Chromium
-// uses the /json/list page target directly (session ''). Page.enable
-// is required; other domains are runtime-probed and the effective
-// capability is updated.
+// new_page creates a page on both backends the same way:
+// Target.createTarget + flatten attach, then Page.enable (required)
+// and runtime domain probing.
 pub fn (mut b Browser) new_page() !&Page {
 	timeout := b.call_timeout_ms
-	if b.backend == .chromium && b.pages.len > 0 {
-		return error('multi-page not supported on chromium backend (page-scoped connection); use one page per Browser')
+	created := b.call_cdp('target', 'Target.createTarget', json2.Any(map[string]json2.Any{
+		'url': 'about:blank',
+	}), '', timeout)!
+	target_id := result_str(created, 'targetId')
+	if target_id == '' || target_id == 'null' {
+		return error('Target.createTarget returned no targetId')
 	}
-	mut session_id := ''
-	mut page_target := ''
-	if b.backend != .chromium {
-		created := b.call_cdp('target', 'Target.createTarget', json2.Any(map[string]json2.Any{
-			'url': 'about:blank',
-		}), '', timeout)!
-		target_id := result_str(created, 'targetId')
-		if target_id == '' || target_id == 'null' {
-			return error('Target.createTarget returned no targetId')
-		}
-		attached := b.call_cdp('target', 'Target.attachToTarget', json2.Any(map[string]json2.Any{
-			'targetId': target_id
-			'flatten':  true,
-		}), '', timeout)!
-		session_id = result_str(attached, 'sessionId')
-		if session_id == '' || session_id == 'null' {
-			return error('Target.attachToTarget returned no sessionId')
-		}
-		b.targets << target_id
-		page_target = target_id
-	} else if b.targets.len > 0 {
-		page_target = b.targets[0]
+	attached := b.call_cdp('target', 'Target.attachToTarget', json2.Any(map[string]json2.Any{
+		'targetId': target_id
+		'flatten':  true,
+	}), '', timeout)!
+	session_id := result_str(attached, 'sessionId')
+	if session_id == '' || session_id == 'null' {
+		return error('Target.attachToTarget returned no sessionId')
 	}
+	b.targets << target_id
+	page_target := target_id
 
 	b.call_cdp('page', 'Page.enable', json2.null, session_id, timeout)!
 	b.pipeline.capability = apply_probe(b.pipeline.capability, 'Page', true)
@@ -725,16 +675,14 @@ pub fn (mut b Browser) new_page() !&Page {
 pub fn (mut b Browser) close() ! {
 	b.closing = true
 	mut first_err := ''
-	if b.backend != .chromium {
-		for target in b.targets {
-			if f := b.call_cdp('target', 'Target.closeTarget', json2.Any(map[string]json2.Any{
-				'targetId': target,
-			}), '', 2000) {
-				assert f.is_response()
-			} else {
-				if first_err == '' {
-					first_err = 'Target.closeTarget ${target}: ${err}'
-				}
+	for target in b.targets {
+		if f := b.call_cdp('target', 'Target.closeTarget', json2.Any(map[string]json2.Any{
+			'targetId': target,
+		}), '', 2000) {
+			assert f.is_response()
+		} else {
+			if first_err == '' {
+				first_err = 'Target.closeTarget ${target}: ${err}'
 			}
 		}
 	}

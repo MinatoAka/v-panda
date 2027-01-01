@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/MinatoAka/v-panda/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/MinatoAka/v-panda/ci.yml?branch=main"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue.svg"></a>
-  <a href="releases"><img alt="Version: 0.5.1" src="https://img.shields.io/badge/Version-0.5.1-blueviolet"></a>
+  <a href="releases"><img alt="Version: 0.6.0" src="https://img.shields.io/badge/Version-0.6.0-blueviolet"></a>
   <a href="https://lightpanda.io"><img alt="Engine: Lightpanda via CDP" src="https://img.shields.io/badge/Engine-Lightpanda%20via%20CDP-lightgrey"></a>
   <a href="https://saweria.co/AKaAturDompet"><img src="https://img.shields.io/badge/Support-Saweria-orange" alt="Support via Saweria"></a>
 </p>
@@ -96,7 +96,7 @@ Chromium backend (where available, pixel-accurate screenshots):
   last URL, and retries once (`LaunchOptions.auto_recover`, default on).
 - **Upper layer:** typed `evaluate_any`, `readable_text`,
   `wait_for_function`, network
-  idle + log, multi-page sessions (Lightpanda), selector-backed
+  idle + log, multi-page sessions on both backends, selector-backed
   `ElementHandle`s, keyboard (`press_key`) and trusted mouse where the
   backend supports `Input`, and a stdio JSON helper (`helper/`) for
   non-V agent tools.
@@ -148,8 +148,7 @@ On Termux/proot with a locally built V (no bundled `libgc.a`), pass
   use Chromium for pixel-accurate captures.
 - Lightpanda CDP coverage is incomplete (`Input`, `PDF`, `Emulation`,
   parts of `DOM`); synthetic JS events are not trusted input.
-- Multi-page sessions are Lightpanda-only for now (Chromium connections
-  are page-scoped); handles are selector-backed, not live CDP node ids.
+- Handles are selector-backed, not live CDP node ids.
 
 ## License
 

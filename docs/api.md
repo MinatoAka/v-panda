@@ -127,10 +127,9 @@ events from calls/waits are processed first).
 
 #### `pub fn (mut b Browser) new_page() !&Page`
 
-new_page: Lightpanda via createTarget + flatten attach; Chromium
-uses the /json/list page target directly (session ''). Page.enable
-is required; other domains are runtime-probed and the effective
-capability is updated.
+new_page creates a page on both backends the same way:
+Target.createTarget + flatten attach, then Page.enable (required)
+and runtime domain probing.
 
 #### `pub fn (mut b Browser) close() !`
 
@@ -346,9 +345,8 @@ error carrying the count (and URLs) of hanging requests.
 
 #### `pub fn (mut p Page) close() !`
 
-close closes just this page (Target.closeTarget on Lightpanda).
-The Chromium backend uses a page-scoped connection: closing the page
-means closing the browser — a clear error; use browser.close().
+close closes just this page (Target.closeTarget) on either backend;
+the page handle is detached from the Browser afterwards.
 
 #### `pub fn (mut p Page) emulate_color_scheme(scheme string) !`
 

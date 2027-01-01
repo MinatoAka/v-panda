@@ -162,6 +162,6 @@ jobs:
         run: |
           VPANDA_BACKEND=chromium /tmp/recover | tee /tmp/recover-ch.log; grep -q 'RECOVER_OK backend=chromium' /tmp/recover-ch.log
 
-      - name: Multipage example (Chromium, documented skip)
+      - name: Multipage example (Chromium)
         run: |
-          VPANDA_BACKEND=chromium /tmp/multipage | tee /tmp/multipage-ch.log; grep -q 'MULTIPAGE_SKIPPED backend=chromium' /tmp/multipage-ch.log
+          VPANDA_BACKEND=chromium /tmp/multipage | tee /tmp/multipage-ch.log; grep -q 'MULTIPAGE_OK' /tmp/multipage-ch.log

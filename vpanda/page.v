@@ -546,14 +546,10 @@ pub fn (mut p Page) wait_for_network_idle(quiet_ms int) ! {
 	return error('timeout network idle after ${timeout}ms (${b.inflight.len} requests still hanging: ${urls.join(', ')})')
 }
 
-// close closes just this page (Target.closeTarget on Lightpanda).
-// The Chromium backend uses a page-scoped connection: closing the page
-// means closing the browser — a clear error; use browser.close().
+// close closes just this page (Target.closeTarget) on either backend;
+// the page handle is detached from the Browser afterwards.
 pub fn (mut p Page) close() ! {
 	mut b := p.browser
-	if b.backend == .chromium {
-		return error('page.close not supported on chromium backend (page-scoped connection); use browser.close()')
-	}
 	if p.target_id == '' {
 		return
 	}

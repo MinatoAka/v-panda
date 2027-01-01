@@ -43,6 +43,10 @@ CI fails when it drifts.
   where the backend supports `Input` (clear capability error
   otherwise); verified live on Lightpanda (evaluate paths) and Termux
   Chromium (native paths) via `examples/input_more`.
+- Chromium multi-page: the Chromium backend now connects at browser
+  level (`/json/version` + flatten attach, like Lightpanda), so
+  multiple pages and per-page `close()` work there too; session
+  recovery recreates pages uniformly on both backends.
 - Navigation/screenshot options: `goto_with` (per-call timeout,
   `wait_until` load/domcontentloaded/networkidle) and
   `screenshot_options` full-page capture; helper ops accept the same

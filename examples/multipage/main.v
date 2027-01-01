@@ -2,12 +2,6 @@ import vpanda
 
 fn run() ! {
 	backend := vpanda.backend_from_env()
-	if backend == .chromium {
-		// The Chromium connection is page-scoped; multi-page is a
-		// Lightpanda-backend capability (flatten targets) for now.
-		println('MULTIPAGE_SKIPPED backend=chromium')
-		return
-	}
 
 	mut browser := vpanda.launch_with(vpanda.LaunchOptions{
 		backend: backend
