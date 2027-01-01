@@ -22,10 +22,42 @@ normalizes the result. The browser engine is **Lightpanda, an external
 AGPL-3.0 process**; this repository is only its MIT-licensed V client
 wrapper — not an engine fork, and not affiliated with Lightpanda.
 
+## Installation
+
+Requires V (see [vlang.org](https://vlang.org)). Install with VPM:
+
+```sh
+v install --git https://github.com/MinatoAka/v-panda
+```
+
+Import the package as `v_panda.vpanda` in your program (the examples in
+this repo import the same package as plain `vpanda`).
+
+### Engine binary
+
+No manual engine install is needed: if no Lightpanda binary is found,
+the first `launch()` downloads the pinned release (1.0.11, SHA-256
+verified) into `~/.cache/vpanda`. Discovery order:
+`LaunchOptions.binary` → `VPANDA_BINARY` env → PATH →
+`~/.local/bin/lightpanda` → pinned download.
+
+Prefer your own binary? Install [upstream Lightpanda](https://lightpanda.io),
+or place a release build yourself:
+
+```sh
+mkdir -p ~/.local/bin
+curl -L -o ~/.local/bin/lightpanda https://github.com/lightpanda-io/browser/releases/download/1.0.11/lightpanda-aarch64-linux
+chmod +x ~/.local/bin/lightpanda   # on x86_64 use lightpanda-x86_64-linux instead
+```
+
+Chromium (optional, for pixel-accurate screenshots): install it via
+your OS package manager and set `VPANDA_CHROMIUM` if not on PATH,
+or pass `LaunchOptions.binary`.
+
 ## Quick start
 
 ```v
-import vpanda
+import v_panda.vpanda
 
 mut browser := vpanda.launch()!                 // spawns Lightpanda on demand
 mut page := browser.new_page()!

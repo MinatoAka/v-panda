@@ -17,6 +17,10 @@ CI fails when it drifts.
   as “headless browser automation” by itself — the headless browser is
   Lightpanda (external process); this repo is its V client wrapper.
   Logo (transparent SVG panda head) and badges added to the README.
+- README: installation instructions (VPM install, consumer import path
+  `v_panda.vpanda` verified with an external test program, engine
+  binary discovery order + pinned auto-download, optional manual
+  binary install, Chromium note).
 
 ## [0.1.0] - 2027-01-01
 
