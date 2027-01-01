@@ -13,6 +13,10 @@ CI fails when it drifts.
   Stable/Low-level classification of every public declaration
   (`docs/generate_docs.v`, verified in sync by CI), this structured
   changelog, and a pull-request template. README condensed.
+- Wording precision: the headline no longer presents this repository
+  as “headless browser automation” by itself — the headless browser is
+  Lightpanda (external process); this repo is its V client wrapper.
+  Logo (transparent SVG panda head) and badges added to the README.
 
 ## [0.1.0] - 2027-01-01
 

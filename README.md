@@ -5,7 +5,7 @@
 <h1 align="center">v-panda</h1>
 
 <p align="center">
-  <strong>Headless browser automation for V, on top of Lightpanda via CDP.</strong><br>
+  <strong>Browser automation for V — Puppeteer-style control of Lightpanda, a headless browser engine, over CDP.</strong><br>
   Puppeteer-style facade in pure V — text-first, built for small machines (Termux/ARM)
 </p>
 
