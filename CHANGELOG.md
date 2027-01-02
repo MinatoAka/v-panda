@@ -69,6 +69,10 @@ CI fails when it drifts.
   `scripts/install-helper.sh`. VPM module installs stay source-only
   (no post-install hooks); the helper is the optional add-on for
   non-V agent tools.
+- Fix: helper `launch` response now reports the resolved backend
+  (previously it echoed the request, so `auto` resolving to Chromium
+  still reported lightpanda; consumers that read the field got the
+  wrong engine name — builder does not read it, hence no impact there).
 - Opt-in backend autodetect: `BackendKind.auto` /
   `VPANDA_BACKEND=auto` picks Lightpanda when its binary is present,
   else Chromium when installed, else the Lightpanda pinned-download

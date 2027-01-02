@@ -95,8 +95,9 @@ fn (mut h Helper) handle(req map[string]json2.Any) !json2.Any {
 				backend: backend
 				binary:  req_str(req, 'binary')
 			})!
+			resolved_backend := if h.browser.backend == .chromium { 'chromium' } else { 'lightpanda' }
 			return json2.Any(map[string]json2.Any{
-				'backend':  if backend == .chromium { 'chromium' } else { 'lightpanda' }
+				'backend':  resolved_backend
 				'protocol': vpanda.helper_protocol_version
 			})
 		}

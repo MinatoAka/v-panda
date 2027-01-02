@@ -196,6 +196,7 @@ jobs:
           v -cc clang -d use_bundled_libgc -o /tmp/upload examples/upload
           v -cc clang -d use_bundled_libgc -o /tmp/history examples/history
           v -cc clang -d use_bundled_libgc -o /tmp/emulation examples/emulation
+          v -cc clang -d use_bundled_libgc -o /tmp/vpanda-helper helper
       - name: Cross-backend example (Chromium)
         run: |
           VPANDA_BACKEND=chromium /tmp/cross_backend | tee /tmp/cross-ch.log; grep -q 'CROSS_OK backend=chromium' /tmp/cross-ch.log
@@ -240,6 +241,10 @@ jobs:
         run: |
           VPANDA_BACKEND=chromium /tmp/emulation | tee /tmp/emulation-ch.log; grep -q 'EMULATION_OK' /tmp/emulation-ch.log
 
+      - name: Helper auto-backend resolves to Chromium (no Lightpanda installed)
+        run: |
+          printf '%s\n' '{"id":1,"op":"launch","backend":"auto"}' '{"id":2,"op":"close"}' | /tmp/vpanda-helper | tee /tmp/helper-auto-ch.log
+          grep -q '"backend":"chromium"' /tmp/helper-auto-ch.log
       - name: Conformance example (Chromium)
         run: |
           VPANDA_BACKEND=chromium /tmp/conformance | tee /tmp/conformance-ch.log; grep -q 'CONFORMANCE_OK backend=chromium' /tmp/conformance-ch.log
