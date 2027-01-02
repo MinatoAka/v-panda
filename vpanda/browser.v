@@ -100,6 +100,10 @@ pub mut:
 	session_map map[string]string // old → new sessionId after relaunch
 	recovering  bool
 	closing     bool
+	// safe_evaluate_next marks the next Runtime.evaluate call as a
+	// read-only/idempotent one whose recovery-retry is safe (set only
+	// by read helpers; consumed by the next call_cdp).
+	safe_evaluate_next bool
 	contexts    map[string]int // frameId → execution contextId (frame evaluate)
 	ignore_ids  map[int]bool // response ids of fire-and-forget handles
 	intercepted []InterceptedRequest
@@ -375,14 +379,37 @@ fn (mut b Browser) is_transport_dead(msg string) bool {
 		|| msg.contains('roken pipe') || msg.contains('connection reset')
 }
 
+// is_retry_safe_method reports whether repeating this CDP method after
+// an engine death cannot double-apply its effect. Reads and idempotent
+// setters are safe; everything else (input dispatch, reload, dialog
+// answers, Fetch decisions) is outcome-uncertain: the engine may have
+// executed it just before dying.
+fn (mut b Browser) is_retry_safe_method(method string) bool {
+	return method in ['Page.navigate', 'Page.getFrameTree', 'Page.getNavigationHistory',
+		'Network.getCookies', 'Network.setCookie', 'Network.clearBrowserCookies',
+		'DOM.getDocument', 'DOM.querySelector',
+		'Emulation.setDeviceMetricsOverride', 'Emulation.setUserAgentOverride',
+		'Emulation.setEmulatedMedia']
+}
+
 // call_cdp sends one request; when the transport dies mid-flight
 // (engine killed by LMK / crash) and auto_recover is on, it relaunches
-// the engine, recreates registered pages, and retries the call once.
+// the engine and recreates registered pages. Retry-safe calls (reads,
+// idempotent setters, and Runtime.evaluate flagged safe by read
+// helpers) are then retried exactly once. Uncertain calls are NOT
+// retried — recovery still restores the session, but the caller gets
+// an explicit uncertain-outcome error instead of a possible
+// double-execution (e.g. a submit click that landed before the death).
 pub fn (mut b Browser) call_cdp(facade_method string, method string, params json2.Any, session_id string, timeout_ms int) !Frame {
+	safe_eval := b.safe_evaluate_next
+	b.safe_evaluate_next = false
 	return b.call_cdp_inner(facade_method, method, params, session_id, timeout_ms) or {
 		if b.launch_opts.auto_recover && !b.closing && !b.recovering
 			&& b.is_transport_dead(err.msg()) {
 			b.recover()!
+			if !safe_eval && !b.is_retry_safe_method(method) {
+				return error('outcome uncertain after engine death during ${method} on backend ${b.pipeline.backend_name}: engine relaunched and pages recreated, but the call was NOT retried because it may have executed before dying: ${err.msg()}')
+			}
 			return b.call_cdp_inner(facade_method, method, params, session_id, timeout_ms)
 		}
 		return error(err.msg())

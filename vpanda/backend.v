@@ -70,6 +70,10 @@ pub fn chromium_binary_found() bool {
 	return p != '' && os.exists(p)
 }
 
+// helper_protocol_version is the stdio JSON protocol version spoken
+// by helper/ (v1: id/op request lines, ok/result|error responses).
+pub const helper_protocol_version = 1
+
 pub const pinned_lightpanda_version = '1.0.11'
 
 const pinned_x86_64_sha256 = '8734662871929c56651670a4ce382d5a08e8aa701db5cff333fff8296a1ec120'
@@ -124,16 +128,23 @@ pub fn ensure_lightpanda_binary(cache_root string) !string {
 	asset := pinned_asset_for(arch)!
 	dir := '${cache_root}/${pinned_lightpanda_version}-${arch}'
 	path := '${dir}/lightpanda'
+	write_notice := fn (d string) {
+		notice := '${d}/LIGHTPANDA-NOTICE.txt'
+		if !os.exists(notice) {
+			os.write_file(notice, 'Lightpanda ${pinned_lightpanda_version} (unmodified upstream release binary)\nUpstream project: https://github.com/lightpanda-io/browser\nLicense: GNU Affero General Public License v3.0 (AGPL-3.0) — https://www.gnu.org/licenses/agpl-3.0.html\nDownloaded and SHA-256 verified by v-panda against the digest pinned in vpanda/backend.v.\n') or {}
+		}
+	}
 	if os.exists(path) {
 		existing := os.read_bytes(path)!
 		if sha256_hex(existing) == asset.sha256 {
+			write_notice(dir)
 			return path
 		}
 	}
 	os.mkdir_all(dir)!
 	url := 'https://github.com/lightpanda-io/browser/releases/download/${pinned_lightpanda_version}/${asset.asset}'
 	resp := http.get(url) or {
-		return error('Lightpanda download failed (network?): ${err}')
+		return error('Lightpanda download failed (network?): ${err}. Offline? Pre-install the binary (VPANDA_BINARY, PATH, or ~/.local/bin/lightpanda) or set LaunchOptions.auto_download=false with a local binary present')
 	}
 	if resp.status_code != 200 {
 		return error('Lightpanda download HTTP ${resp.status_code} from ${url}')
@@ -144,6 +155,7 @@ pub fn ensure_lightpanda_binary(cache_root string) !string {
 		return error('Lightpanda download checksum mismatch (got ${digest}, expected ${asset.sha256}); download discarded')
 	}
 	os.write_bytes(path, data)!
+	write_notice(dir)
 	chmod := os.exec(['chmod', '700', path])
 	if chmod.exit_code != 0 {
 		return error('chmod on downloaded Lightpanda binary failed: ${chmod.output}')

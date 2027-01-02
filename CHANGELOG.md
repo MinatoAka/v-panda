@@ -74,6 +74,26 @@ CI fails when it drifts.
   else Chromium when installed, else the Lightpanda pinned-download
   path. The default remains explicit Lightpanda — the library never
   switches engines implicitly.
+- Recovery retry classification: safe/read calls (navigation, reads,
+  idempotent setters, flagged read-only evaluates) retry once after
+  relaunch; mutating calls are never blindly retried — recovery
+  restores the session and surfaces an explicit uncertain-outcome
+  error instead of risking double execution (e.g. a submit click).
+- Stale-handle contract: `ElementHandle`s carry a marker token
+  stamped at creation and verified before every operation; replaced,
+  navigated-away, or frame-moved elements fail loudly instead of
+  silently targeting the wrong node.
+- Download transparency: pinned Lightpanda downloads are documented
+  (upstream source, pinned digest, cache layout with prune,
+  corrupted-cache re-download, offline guidance via
+  `auto_download=false` + a local binary); each cached binary gets a
+  `LIGHTPANDA-NOTICE.txt` with upstream/AGPL information.
+- Screenshot labels: `screenshot_labeled` returns backend,
+  pixel-accuracy flag, format, and PNG dimensions alongside the byte
+  count, so approximations are never mistaken for real renders.
+- Helper protocol v1: `helper_protocol_version`, `ping` op, and a
+  cross-backend conformance example (`examples/conformance`) pin the
+  normalized shapes consumers rely on.
 - Session recovery: when the engine is killed mid-flight (LMK/crash),
   `auto_recover` (default on) relaunches it, recreates registered
   pages, reloads each page's last URL, and retries the failed call

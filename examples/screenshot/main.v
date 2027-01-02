@@ -19,16 +19,23 @@ fn run() ! {
 	if target == '' {
 		target = '/tmp/vpanda-shot.png'
 	}
-	n := page.screenshot(target) or {
+	meta := page.screenshot_labeled(target, vpanda.ScreenshotOptions{}) or {
 		println('SCREENSHOT_UNSUPPORTED backend=${name}: ${err}')
 		return
 	}
-	println('SCREENSHOT_BYTES: ${n} path=${target}')
+	println('SCREENSHOT_META backend=${meta.backend} pixel_accurate=${meta.pixel_accurate} format=${meta.format} size=${meta.width}x${meta.height}')
+	if meta.backend != name {
+		return error('screenshot backend label mismatch: ${meta.backend} != ${name}')
+	}
+	want_accurate := backend == .chromium
+	if meta.pixel_accurate != want_accurate {
+		return error('pixel_accurate label mismatch for backend ${name}')
+	}
 	data := os.read_bytes(target)!
 	is_png := data.len >= 4 && data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4e && data[3] == 0x47
 	println('PNG_MAGIC: ${is_png}')
 	if !is_png {
-		return error('file screenshot bukan PNG (backend ${name})')
+		return error('screenshot file is not PNG (backend ${name})')
 	}
 	println('SCREENSHOT_OK backend=${name}')
 

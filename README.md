@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/MinatoAka/v-panda/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/MinatoAka/v-panda/ci.yml?branch=main"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue.svg"></a>
-  <a href="releases"><img alt="Version: 0.8.0" src="https://img.shields.io/badge/Version-0.8.0-blueviolet"></a>
+  <a href="releases"><img alt="Version: 0.9.0" src="https://img.shields.io/badge/Version-0.9.0-blueviolet"></a>
   <a href="https://lightpanda.io"><img alt="Engine: Lightpanda via CDP" src="https://img.shields.io/badge/Engine-Lightpanda%20via%20CDP-lightgrey"></a>
   <a href="https://saweria.co/AKaAturDompet"><img src="https://img.shields.io/badge/Support-Saweria-orange" alt="Support via Saweria"></a>
 </p>
@@ -38,7 +38,16 @@ this repo import the same package as plain `vpanda`).
 
 No manual engine install is needed: if no Lightpanda binary is found,
 the first `launch()` downloads the pinned release (1.0.11, SHA-256
-verified) into `~/.cache/vpanda`. Discovery order:
+verified) into `~/.cache/vpanda`. Provenance: upstream
+`lightpanda-io/browser` GitHub releases; the digest must match the pin
+in `vpanda/backend.v` or the download is discarded, and a corrupted
+cache entry is re-downloaded. The cache keeps the current
+`<version>-<arch>` directory (stale versions pruned after a successful
+fetch) plus a `LIGHTPANDA-NOTICE.txt` recording the upstream source
+and AGPL-3.0 license of the engine binary. Offline: set
+`LaunchOptions.auto_download=false` and provide a binary via
+`VPANDA_BINARY`/PATH/`~/.local/bin` — launch then errors clearly
+instead of downloading. Discovery order:
 `LaunchOptions.binary` → `VPANDA_BINARY` env → PATH →
 `~/.local/bin/lightpanda` → pinned download. Backend choice itself is
 always explicit (default Lightpanda); opt into autodetection with
@@ -115,6 +124,11 @@ Chromium backend (where available, pixel-accurate screenshots):
   partial; trusted `Input` events are used where supported.
 - **Deterministic lifecycle:** on-demand spawn, explicit timeouts,
   `close()` terminates target, socket, and process.
+- **Hardened contracts:** recovery retries only safe/read calls —
+  mutating calls surface an uncertain-outcome error instead of
+  double-executing; handles fail loudly when stale; screenshots carry
+  backend + pixel-accuracy labels; the helper protocol is versioned
+  (`helper_protocol_version`) with cross-backend conformance checks.
 - **Navigation & capture options:** per-call `goto_with` timeout and
   `wait_until` (load / domcontentloaded / networkidle), full-page
   screenshots via `screenshot_options`.
@@ -180,7 +194,9 @@ On Termux/proot with a locally built V (no bundled `libgc.a`), pass
   use Chromium for pixel-accurate captures.
 - Lightpanda CDP coverage is incomplete (`Input`, `PDF`, `Emulation`,
   parts of `DOM`); synthetic JS events are not trusted input.
-- Handles are selector-backed, not live CDP node ids.
+- Handles are selector-backed, not live CDP node ids; a handle whose
+  element was replaced, navigated away, or moved across frames fails
+  with a stale-handle error instead of acting on the wrong node.
 - Frames, interception, and emulation depend on backend domains
   (Fetch/Emulation/DOM completeness varies); unsupported operations
   fail with clear capability errors instead of partial fakes.

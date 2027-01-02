@@ -36,6 +36,7 @@ fn stable_titles() map[string]bool {
 	return {
 		'pub fn backend_from_env() BackendKind':                          true
 		'pub fn resolve_auto_backend(requested BackendKind, lightpanda_found bool, chromium_found bool) BackendKind': true
+		'pub const helper_protocol_version = 1':                                                                       true
 		'pub struct LaunchOptions':                                       true
 		'pub struct Browser':                                             true
 		'pub fn launch() !&Browser':                                      true
@@ -56,6 +57,8 @@ fn stable_titles() map[string]bool {
 		'pub fn (mut p Page) goto_with(url string, opts GotoOptions) !':  true
 		'pub fn (mut p Page) screenshot_options(path string, opts ScreenshotOptions) !int': true
 		'pub struct ScreenshotOptions':                                       true
+		'pub struct ScreenshotResult':                                        true
+		'pub fn (mut p Page) screenshot_labeled(path string, opts ScreenshotOptions) !ScreenshotResult': true
 		'pub struct FrameInfo':                                             true
 		'pub fn (mut p Page) frames() ![]FrameInfo':                        true
 		'pub fn (mut p Page) evaluate_any_in_frame(frame_id string, expression string) !json2.Any': true

@@ -59,6 +59,7 @@ jobs:
           v -cc clang -d use_bundled_libgc -o /tmp/vpanda-helper helper
           v -cc clang -d use_bundled_libgc -o /tmp/measure examples/measure
           v -cc clang -d use_bundled_libgc -o /tmp/input_more examples/input_more
+          v -cc clang -d use_bundled_libgc -o /tmp/conformance examples/conformance
           v -cc clang -d use_bundled_libgc -o /tmp/recover examples/recover
           v -cc clang -d use_bundled_libgc -o /tmp/frames examples/frames
           v -cc clang -d use_bundled_libgc -o /tmp/cookies examples/cookies
@@ -95,6 +96,7 @@ jobs:
           v -cc clang -d use_bundled_libgc -o /tmp/vpanda-helper helper
           v -cc clang -d use_bundled_libgc -o /tmp/measure examples/measure
           v -cc clang -d use_bundled_libgc -o /tmp/input_more examples/input_more
+          v -cc clang -d use_bundled_libgc -o /tmp/conformance examples/conformance
           v -cc clang -d use_bundled_libgc -o /tmp/recover examples/recover
           v -cc clang -d use_bundled_libgc -o /tmp/frames examples/frames
           v -cc clang -d use_bundled_libgc -o /tmp/cookies examples/cookies
@@ -154,9 +156,13 @@ jobs:
           /tmp/multipage | tee /tmp/multipage-lp.log; grep -q 'MULTIPAGE_OK' /tmp/multipage-lp.log
       - name: Helper stdio smoke (Lightpanda)
         run: |
-          printf '%s\n' '{"id":1,"op":"launch"}' '{"id":2,"op":"new_page"}' '{"id":3,"op":"goto","page":1,"url":"https://example.com"}' '{"id":4,"op":"evaluate_any","page":1,"expr":"document.title"}' '{"id":5,"op":"wait_for_network_idle","page":1,"quiet_ms":300}' '{"id":6,"op":"network_log"}' '{"id":7,"op":"close"}' | /tmp/vpanda-helper | tee /tmp/helper.log
+          printf '%s\n' '{"id":1,"op":"launch"}' '{"id":2,"op":"new_page"}' '{"id":3,"op":"goto","page":1,"url":"https://example.com"}' '{"id":4,"op":"evaluate_any","page":1,"expr":"document.title"}' '{"id":5,"op":"wait_for_network_idle","page":1,"quiet_ms":300}' '{"id":6,"op":"network_log"}' '{"id":7,"op":"ping"}' '{"id":8,"op":"close"}' | /tmp/vpanda-helper | tee /tmp/helper.log
           grep -q '"result":"Example Domain"' /tmp/helper.log
+          grep -q '"protocol":1' /tmp/helper.log
           grep -q '"ok":true' /tmp/helper.log
+      - name: Conformance example (Lightpanda)
+        run: |
+          /tmp/conformance | tee /tmp/conformance-lp.log; grep -q 'CONFORMANCE_OK backend=lightpanda' /tmp/conformance-lp.log
 
   chromium:
     needs: changes
@@ -181,6 +187,7 @@ jobs:
           v -cc clang -d use_bundled_libgc -o /tmp/multipage examples/multipage
           v -cc clang -d use_bundled_libgc -o /tmp/measure examples/measure
           v -cc clang -d use_bundled_libgc -o /tmp/input_more examples/input_more
+          v -cc clang -d use_bundled_libgc -o /tmp/conformance examples/conformance
           v -cc clang -d use_bundled_libgc -o /tmp/recover examples/recover
           v -cc clang -d use_bundled_libgc -o /tmp/frames examples/frames
           v -cc clang -d use_bundled_libgc -o /tmp/cookies examples/cookies
@@ -232,6 +239,10 @@ jobs:
       - name: Emulation example (Chromium)
         run: |
           VPANDA_BACKEND=chromium /tmp/emulation | tee /tmp/emulation-ch.log; grep -q 'EMULATION_OK' /tmp/emulation-ch.log
+
+      - name: Conformance example (Chromium)
+        run: |
+          VPANDA_BACKEND=chromium /tmp/conformance | tee /tmp/conformance-ch.log; grep -q 'CONFORMANCE_OK backend=chromium' /tmp/conformance-ch.log
 
       - name: Multipage example (Chromium)
         run: |

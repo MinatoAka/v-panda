@@ -74,6 +74,12 @@ fn (mut h Helper) page_of(m map[string]json2.Any) !&vpanda.Page {
 fn (mut h Helper) handle(req map[string]json2.Any) !json2.Any {
 	op := req_str(req, 'op')
 	match op {
+		'ping' {
+			return json2.Any(map[string]json2.Any{
+				'protocol': vpanda.helper_protocol_version
+				'pong':     true
+			})
+		}
 		'launch' {
 			if !isnil(h.browser) {
 				return error('browser already launched')
@@ -90,7 +96,8 @@ fn (mut h Helper) handle(req map[string]json2.Any) !json2.Any {
 				binary:  req_str(req, 'binary')
 			})!
 			return json2.Any(map[string]json2.Any{
-				'backend': if backend == .chromium { 'chromium' } else { 'lightpanda' }
+				'backend':  if backend == .chromium { 'chromium' } else { 'lightpanda' }
+				'protocol': vpanda.helper_protocol_version
 			})
 		}
 		'new_page' {
@@ -189,7 +196,7 @@ fn (mut h Helper) handle(req map[string]json2.Any) !json2.Any {
 		}
 		'screenshot' {
 			mut p := h.page_of(req)!
-			n := p.screenshot_options(req_str(req, 'path'), vpanda.ScreenshotOptions{
+			meta := p.screenshot_labeled(req_str(req, 'path'), vpanda.ScreenshotOptions{
 				format:      if req_str(req, 'format') != '' { req_str(req, 'format') } else { 'png' }
 				quality:     req_int(req, 'quality')
 				full_page:   req_bool(req, 'full_page')
@@ -200,7 +207,13 @@ fn (mut h Helper) handle(req map[string]json2.Any) !json2.Any {
 				clip_height: req_num(req, 'clip_height')
 			})!
 			return json2.Any(map[string]json2.Any{
-				'bytes': n
+				'bytes':          meta.bytes
+				'backend':        meta.backend
+				'pixel_accurate': meta.pixel_accurate
+				'format':         meta.format
+				'width':          meta.width
+				'height':         meta.height
+				'full_page':      meta.full_page
 			})
 		}
 		'network_log' {

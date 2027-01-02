@@ -43,6 +43,11 @@ local binary availability. Explicit requests pass through unchanged;
 .auto prefers Lightpanda, then Chromium, then Lightpanda again (its
 pinned-download path), so auto never invents a backend from nothing.
 
+#### `pub const helper_protocol_version = 1`
+
+helper_protocol_version is the stdio JSON protocol version spoken
+by helper/ (v1: id/op request lines, ok/result|error responses).
+
 ### vpanda/browser.v
 
 #### `pub struct LaunchOptions`
@@ -153,6 +158,10 @@ pages       []&Page       // all created pages (for recovery)
 session_map map[string]string // old → new sessionId after relaunch
 recovering  bool
 closing     bool
+// safe_evaluate_next marks the next Runtime.evaluate call as a
+// read-only/idempotent one whose recovery-retry is safe (set only
+// by read helpers; consumed by the next call_cdp).
+safe_evaluate_next bool
 contexts    map[string]int // frameId → execution contextId (frame evaluate)
 ignore_ids  map[int]bool // response ids of fire-and-forget handles
 intercepted []InterceptedRequest
@@ -239,21 +248,28 @@ browser    &Browser
 session_id string
 target_id  string // filled on the Lightpanda backend (per-page close)
 last_url   string // last successful URL (for automatic recovery)
+handle_counter int // mints unique handle tokens
 }
 ```
 
 #### `pub struct ElementHandle`
 
 ElementHandle is a handle to the first element matching a selector,
-on a specific page. It stores the selector (not a CDP node id) so it
-stays portable across backends: each operation re-queries the element
-over the evaluate/Input path in effect at that moment.
+on a specific page. It stores the selector plus a marker token
+stamped onto the element at creation (not a CDP node id), so it
+stays portable across backends. Stale contract is hard: every
+operation first re-verifies the marker on the currently matched
+element — if the node was replaced, the page navigated, or the
+element moved frames, the operation fails with a stale-handle
+error instead of silently acting on a different element. Re-query
+with Page.query_handle to obtain a fresh handle.
 
 ```v
 pub struct ElementHandle {
 pub mut:
 page     &Page
 selector string
+token    string
 }
 ```
 
@@ -261,12 +277,17 @@ selector string
 
 evaluate_any runs an expression and returns result.value as a raw
 json2.Any (string/number/bool/array/object) — the foundation for
-consumers that need structured values, not text.
+consumers that need structured values, not text. Like
+evaluate_string it is flagged retry-safe after engine death, so
+pass read-only/idempotent expressions.
 
 #### `pub fn (mut p Page) evaluate_string(expression string) !string`
 
 evaluate_string runs an expression and returns result.value as a
-string (non-string values are JSON-serialized).
+string (non-string values are JSON-serialized). Recovery contract:
+public evaluate entry points are retry-safe after engine death, so
+pass read-only/idempotent expressions here; mutations belong in
+click/type_text/press_key, which are never blindly retried.
 
 #### `pub struct GotoOptions`
 
@@ -317,7 +338,8 @@ query_selector_all returns the outerHTML of every matching element.
 #### `pub fn (mut p Page) query_handle(selector string) !&ElementHandle`
 
 query_handle returns an ElementHandle for this selector after
-verifying the element currently exists; no match is a clear error.
+verifying the element currently exists and stamping it with this
+handle's token; no match is a clear error.
 
 #### `pub fn (mut h ElementHandle) click() !`
 
@@ -330,7 +352,7 @@ type_text fills this handle's element (route follows the capability).
 #### `pub fn (mut h ElementHandle) text() !string`
 
 text returns this handle element's textContent, trimmed. An element
-that has left the DOM is a clear error.
+that has left the DOM (or been replaced) is a clear stale error.
 
 #### `pub fn (mut p Page) press_key(key string) !`
 
@@ -414,6 +436,34 @@ clip_height f64
 
 screenshot_options is screenshot with options: format/quality,
 full-page capture, and an explicit clip rectangle.
+
+#### `pub struct ScreenshotResult`
+
+ScreenshotResult describes one capture for consumers (especially
+vision agents) that must not mistake an approximation for a real
+render: pixel_accurate is true only on backends whose engine paints
+(Chromium); width/height are decoded from the PNG header (0 for
+JPEG, whose dimensions this parser does not read).
+
+```v
+pub struct ScreenshotResult {
+pub:
+bytes          int
+backend        string
+pixel_accurate bool
+format         string
+width          int
+height         int
+full_page      bool
+}
+```
+
+#### `pub fn (mut p Page) screenshot_labeled(path string, opts ScreenshotOptions) !ScreenshotResult`
+
+screenshot_labeled captures like screenshot_options and reports the
+backend, approximation status, format, and PNG dimensions alongside
+the byte count, so an image is never silently mistaken for a
+pixel-accurate render.
 
 #### `pub fn (mut p Page) wait_for_function(expression string) !`
 
@@ -626,7 +676,12 @@ is handed back.
 
 call_cdp sends one request; when the transport dies mid-flight
 (engine killed by LMK / crash) and auto_recover is on, it relaunches
-the engine, recreates registered pages, and retries the call once.
+the engine and recreates registered pages. Retry-safe calls (reads,
+idempotent setters, and Runtime.evaluate flagged safe by read
+helpers) are then retried exactly once. Uncertain calls are NOT
+retried — recovery still restores the session, but the caller gets
+an explicit uncertain-outcome error instead of a possible
+double-execution (e.g. a submit click that landed before the death).
 
 #### `pub fn (mut b Browser) call_raw(method string, params json2.Any, session_id string, timeout_ms int) !Frame`
 

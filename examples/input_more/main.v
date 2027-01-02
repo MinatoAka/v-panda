@@ -73,6 +73,17 @@ fn run() ! {
 		return error('button element text does not contain Send')
 	}
 
+	// Stale contract: replacing the button node invalidates the old
+	// handle loudly; a fresh query_handle works again.
+	page.evaluate_string("document.getElementById('go').outerHTML='<button id=\"go\" type=\"submit\">New</button>'")!
+	mut stale_err := ''
+	go_handle.text() or { stale_err = err.msg() }
+	if !stale_err.contains('stale') {
+		return error('expected stale handle error, got: ${stale_err}')
+	}
+	println('STALE_OK')
+	go_handle = page.query_handle('#go')!
+
 	// Keyboard: the page listener records the last key.
 	page.press_key('Tab')!
 	if !poll_value(mut page, 'window.__lastKey', 'Tab', 3000) {

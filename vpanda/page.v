@@ -17,16 +17,23 @@ pub mut:
 	session_id string
 	target_id  string // filled on the Lightpanda backend (per-page close)
 	last_url   string // last successful URL (for automatic recovery)
+	handle_counter int // mints unique handle tokens
 }
 
 // ElementHandle is a handle to the first element matching a selector,
-// on a specific page. It stores the selector (not a CDP node id) so it
-// stays portable across backends: each operation re-queries the element
-// over the evaluate/Input path in effect at that moment.
+// on a specific page. It stores the selector plus a marker token
+// stamped onto the element at creation (not a CDP node id), so it
+// stays portable across backends. Stale contract is hard: every
+// operation first re-verifies the marker on the currently matched
+// element — if the node was replaced, the page navigated, or the
+// element moved frames, the operation fails with a stale-handle
+// error instead of silently acting on a different element. Re-query
+// with Page.query_handle to obtain a fresh handle.
 pub struct ElementHandle {
 pub mut:
 	page     &Page
 	selector string
+	token    string
 }
 
 fn (mut p Page) evaluate_frame_ctx(expression string, context_id int) !Frame {
@@ -43,6 +50,15 @@ fn (mut p Page) evaluate_frame_ctx(expression string, context_id int) !Frame {
 }
 
 fn (mut p Page) evaluate_frame(expression string) !Frame {
+	return p.evaluate_frame_ctx(expression, 0)
+}
+
+// evaluate_frame_read is evaluate_frame for known read-only polling
+// (readyState, existence checks): the call is flagged retry-safe, so
+// an engine death mid-poll recovers and retries instead of erroring.
+fn (mut p Page) evaluate_frame_read(expression string) !Frame {
+	mut b := p.browser
+	b.safe_evaluate_next = true
 	return p.evaluate_frame_ctx(expression, 0)
 }
 
@@ -68,7 +84,11 @@ fn remote_str(frame Frame, key string) string {
 // evaluate_result_map_ctx runs an expression (in the given execution
 // context, 0 = page default) and returns its RemoteObject; a page
 // exception becomes a V error carrying the exception text.
-fn (mut p Page) evaluate_result_map_ctx(expression string, context_id int) !map[string]json2.Any {
+fn (mut p Page) evaluate_result_map_ctx(expression string, context_id int, safe bool) !map[string]json2.Any {
+	if safe {
+		mut b := p.browser
+		b.safe_evaluate_next = true
+	}
 	frame := p.evaluate_frame_ctx(expression, context_id)!
 	result := frame.result_value()
 	if result is map[string]json2.Any {
@@ -83,16 +103,30 @@ fn (mut p Page) evaluate_result_map_ctx(expression string, context_id int) !map[
 
 // evaluate_any runs an expression and returns result.value as a raw
 // json2.Any (string/number/bool/array/object) — the foundation for
-// consumers that need structured values, not text.
+// consumers that need structured values, not text. Like
+// evaluate_string it is flagged retry-safe after engine death, so
+// pass read-only/idempotent expressions.
 pub fn (mut p Page) evaluate_any(expression string) !json2.Any {
-	m := p.evaluate_result_map_ctx(expression, 0)!
+	m := p.evaluate_result_map_ctx(expression, 0, true)!
 	return any_at(m, 'value')
 }
 
+// evaluate_string_uncertain is evaluate_string for internally
+// mutating expressions (click dispatch, value setters, set_content):
+// never flagged retry-safe, so an engine death mid-call recovers the
+// session but surfaces an uncertain-outcome error instead of retrying.
+fn (mut p Page) evaluate_string_uncertain(expression string) !string {
+	m := p.evaluate_result_map_ctx(expression, 0, false)!
+	return str_of(any_at(m, 'value'))
+}
+
 // evaluate_string runs an expression and returns result.value as a
-// string (non-string values are JSON-serialized).
+// string (non-string values are JSON-serialized). Recovery contract:
+// public evaluate entry points are retry-safe after engine death, so
+// pass read-only/idempotent expressions here; mutations belong in
+// click/type_text/press_key, which are never blindly retried.
 pub fn (mut p Page) evaluate_string(expression string) !string {
-	m := p.evaluate_result_map_ctx(expression, 0)!
+	m := p.evaluate_result_map_ctx(expression, 0, true)!
 	return str_of(any_at(m, 'value'))
 }
 
@@ -205,12 +239,12 @@ fn (mut p Page) load_done(url string, allow_interactive bool) bool {
 		assert ev.event_method() == 'Page.loadEventFired'
 		return true
 	}
-	f := p.evaluate_frame('document.readyState') or { return false }
+	f := p.evaluate_frame_read('document.readyState') or { return false }
 	state := remote_str(f, 'value')
 	if state != 'complete' && !(allow_interactive && state == 'interactive') {
 		return false
 	}
-	fh := p.evaluate_frame('location.href') or { return false }
+	fh := p.evaluate_frame_read('location.href') or { return false }
 	return remote_str(fh, 'value') == url
 }
 
@@ -244,7 +278,7 @@ pub fn (mut p Page) query_selector(selector string) !string {
 // query_selector_all returns the outerHTML of every matching element.
 pub fn (mut p Page) query_selector_all(selector string) ![]string {
 	expr := "Array.from(document.querySelectorAll(${js_string(selector)})).map(e=>e.outerHTML)"
-	m := p.evaluate_result_map_ctx(expr, 0)!
+	m := p.evaluate_result_map_ctx(expr, 0, true)!
 	v := any_at(m, 'value')
 	mut out := []string{}
 	if v is []json2.Any {
@@ -286,33 +320,50 @@ fn float_of(v json2.Any) f64 {
 }
 
 // query_handle returns an ElementHandle for this selector after
-// verifying the element currently exists; no match is a clear error.
+// verifying the element currently exists and stamping it with this
+// handle's token; no match is a clear error.
 pub fn (mut p Page) query_handle(selector string) !&ElementHandle {
-	exists := p.evaluate_string("!!document.querySelector(${js_string(selector)})")!
-	if exists != 'true' {
+	p.handle_counter++
+	token := 'vp-${p.handle_counter}-${time.now().unix_milli()}'
+	assigned := p.evaluate_string("(()=>{const e=document.querySelector(${js_string(selector)});if(!e)return false;e.__vpanda_handle=${js_string(token)};return true})()")!
+	if assigned != 'true' {
 		return error('element not found for query_handle: ${selector}')
 	}
 	return &ElementHandle{
 		page:     p
 		selector: selector
+		token:    token
+	}
+}
+
+// verify_fresh enforces the stale contract: the element currently
+// matched by the selector must still carry this handle's token.
+fn (mut h ElementHandle) verify_fresh() ! {
+	mut p := h.page
+	ok := p.evaluate_string("(()=>{const e=document.querySelector(${js_string(h.selector)});return !!e && e.__vpanda_handle===${js_string(h.token)}})()")!
+	if ok != 'true' {
+		return error('stale element handle for selector ${h.selector}: element changed, page navigated, or frame moved since handle creation; re-query it')
 	}
 }
 
 // click clicks this handle's element (route follows the page capability).
 pub fn (mut h ElementHandle) click() ! {
+	h.verify_fresh()!
 	mut p := h.page
 	p.click(h.selector)!
 }
 
 // type_text fills this handle's element (route follows the capability).
 pub fn (mut h ElementHandle) type_text(text string) ! {
+	h.verify_fresh()!
 	mut p := h.page
 	p.type_text(h.selector, text)!
 }
 
 // text returns this handle element's textContent, trimmed. An element
-// that has left the DOM is a clear error.
+// that has left the DOM (or been replaced) is a clear stale error.
 pub fn (mut h ElementHandle) text() !string {
+	h.verify_fresh()!
 	mut p := h.page
 	s := p.evaluate_string("(()=>{const e=document.querySelector(${js_string(h.selector)});return e?(e.textContent||''):null})()")!
 	if s == 'null' {
@@ -362,7 +413,7 @@ pub fn (mut p Page) press_key(key string) ! {
 		return
 	}
 	js := "(()=>{const t=document.activeElement||document.body;if(!t)return false;t.dispatchEvent(new KeyboardEvent('keydown',{key:${js_string(key)},bubbles:true}));t.dispatchEvent(new KeyboardEvent('keyup',{key:${js_string(key)},bubbles:true}));return true})()"
-	ok := p.evaluate_string(js)!
+	ok := p.evaluate_string_uncertain(js)!
 	if ok != 'true' {
 		return error('press_key failed: no active element')
 	}
@@ -444,7 +495,7 @@ pub fn (mut p Page) mouse_click(x f64, y f64) ! {
 // (document.open/write/close via evaluate) — a primitive for local
 // pages/examples without network dependency.
 pub fn (mut p Page) set_content(html string) ! {
-	p.evaluate_string('document.open();document.write(${js_string(html)});document.close()')!
+	p.evaluate_string_uncertain('document.open();document.write(${js_string(html)});document.close()')!
 }
 
 // element_center_js is the JS expression for an element's bounding-box
@@ -496,7 +547,7 @@ pub fn (mut p Page) click(selector string) ! {
 		}
 		return error('element not found for click: ${selector}')
 	}
-	ok := p.evaluate_string("(()=>{const e=document.querySelector(${js_string(selector)});if(!e)return false;e.click();return true})()")!
+	ok := p.evaluate_string_uncertain("(()=>{const e=document.querySelector(${js_string(selector)});if(!e)return false;e.click();return true})()")!
 	if ok != 'true' {
 		return error('element not found for click: ${selector}')
 	}
@@ -524,7 +575,7 @@ pub fn (mut p Page) type_text(selector string, text string) ! {
 		return
 	}
 	js := "(()=>{const e=document.querySelector(${js_string(selector)});if(!e)return false;e.focus();const proto=e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;const setter=Object.getOwnPropertyDescriptor(proto,'value').set;setter.call(e,${js_string(text)});e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return e.value===${js_string(text)}})()"
-	ok := p.evaluate_string(js)!
+	ok := p.evaluate_string_uncertain(js)!
 	if ok != 'true' {
 		return error('type verification from DOM failed for: ${selector}')
 	}
@@ -589,13 +640,56 @@ pub fn (mut p Page) screenshot_options(path string, opts ScreenshotOptions) !int
 	return bytes.len
 }
 
+// ScreenshotResult describes one capture for consumers (especially
+// vision agents) that must not mistake an approximation for a real
+// render: pixel_accurate is true only on backends whose engine paints
+// (Chromium); width/height are decoded from the PNG header (0 for
+// JPEG, whose dimensions this parser does not read).
+pub struct ScreenshotResult {
+pub:
+	bytes          int
+	backend        string
+	pixel_accurate bool
+	format         string
+	width          int
+	height         int
+	full_page      bool
+}
+
+// screenshot_labeled captures like screenshot_options and reports the
+// backend, approximation status, format, and PNG dimensions alongside
+// the byte count, so an image is never silently mistaken for a
+// pixel-accurate render.
+pub fn (mut p Page) screenshot_labeled(path string, opts ScreenshotOptions) !ScreenshotResult {
+	mut b := p.browser
+	n := p.screenshot_options(path, opts)!
+	mut w := 0
+	mut ht := 0
+	if opts.format == 'png' {
+		data := os.read_bytes(path)!
+		if data.len >= 24 && data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4e && data[3] == 0x47 {
+			w = int(data[16]) * 16777216 + int(data[17]) * 65536 + int(data[18]) * 256 + int(data[19])
+			ht = int(data[20]) * 16777216 + int(data[21]) * 65536 + int(data[22]) * 256 + int(data[23])
+		}
+	}
+	return ScreenshotResult{
+		bytes:          n
+		backend:        b.pipeline.backend_name
+		pixel_accurate: b.backend == .chromium
+		format:         opts.format
+		width:          w
+		height:         ht
+		full_page:      opts.full_page
+	}
+}
+
 // wait_for_function waits for a JS expression to become truthy: poll
 // evaluate until the timeout (the Puppeteer page.waitForFunction shape).
 pub fn (mut p Page) wait_for_function(expression string) ! {
 	timeout := p.browser.call_timeout_ms
 	deadline := time.now().unix_milli() + i64(timeout)
 	for time.now().unix_milli() < deadline {
-		if f := p.evaluate_frame(expression) {
+		if f := p.evaluate_frame_read(expression) {
 			v := any_at(remote_map(f), 'value')
 			truthy := match v {
 				bool { v }
@@ -755,7 +849,7 @@ fn (mut p Page) context_for_frame(frame_id string) !int {
 // context (see frames() for ids).
 pub fn (mut p Page) evaluate_any_in_frame(frame_id string, expression string) !json2.Any {
 	cid := p.context_for_frame(frame_id)!
-	m := p.evaluate_result_map_ctx(expression, cid)!
+	m := p.evaluate_result_map_ctx(expression, cid, true)!
 	return any_at(m, 'value')
 }
 
@@ -1050,7 +1144,7 @@ pub fn (mut p Page) wait_for_selector(selector string) ! {
 	expr := '!!document.querySelector(${js_string(selector)})'
 	deadline := time.now().unix_milli() + i64(timeout)
 	for time.now().unix_milli() < deadline {
-		if f := p.evaluate_frame(expr) {
+		if f := p.evaluate_frame_read(expr) {
 			if remote_str(f, 'value') == 'true' {
 				return
 			}
