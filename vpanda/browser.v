@@ -149,7 +149,12 @@ pub fn launch() !&Browser {
 }
 
 pub fn launch_with(opts LaunchOptions) !&Browser {
-	if opts.backend == .chromium {
+	mut resolved_backend := opts.backend
+	if opts.backend == .auto {
+		lp_found := (opts.binary != '' && os.exists(opts.binary)) || lightpanda_binary_found()
+		resolved_backend = resolve_auto_backend(.auto, lp_found, chromium_binary_found())
+	}
+	if resolved_backend == .chromium {
 		return launch_chromium(opts)
 	}
 	force_download := opts.force_download || os.getenv('VPANDA_FORCE_DOWNLOAD') == '1'
@@ -396,7 +401,7 @@ fn (mut b Browser) recover() ! {
 	old_profile := b.profile_dir
 
 	opts := LaunchOptions{
-		backend:           b.launch_opts.backend
+		backend:           b.backend
 		binary:            b.binary
 		port:              0
 		timeout_ms:        b.launch_opts.timeout_ms

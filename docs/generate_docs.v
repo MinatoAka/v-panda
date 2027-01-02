@@ -35,6 +35,7 @@ fn strip_suffix(s string, suf string) string {
 fn stable_titles() map[string]bool {
 	return {
 		'pub fn backend_from_env() BackendKind':                          true
+		'pub fn resolve_auto_backend(requested BackendKind, lightpanda_found bool, chromium_found bool) BackendKind': true
 		'pub struct LaunchOptions':                                       true
 		'pub struct Browser':                                             true
 		'pub fn launch() !&Browser':                                      true
@@ -120,6 +121,7 @@ fn low_titles() map[string]bool {
 		'pub fn sha256_hex(data []u8) string':                                                                         true
 		'pub fn pinned_asset_for(arch string) !PinnedAsset':                                                           true
 		'pub fn ensure_lightpanda_binary(cache_root string) !string':                                                  true
+		'pub fn chromium_binary_found() bool':                                                                       true
 		'pub fn (mut b Browser) call_cdp(facade_method string, method string, params json2.Any, session_id string, timeout_ms int) !Frame': true
 		'pub fn (mut b Browser) call_raw(method string, params json2.Any, session_id string, timeout_ms int) !Frame':  true
 		'pub fn apply_probe(cap Capability, domain string, ok bool) Capability':                                       true

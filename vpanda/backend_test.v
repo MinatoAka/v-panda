@@ -16,6 +16,18 @@ fn test_pinned_asset_for_supported_arch() {
 	assert x.sha256 != a.sha256
 }
 
+fn test_resolve_auto_backend_matrix() {
+	// Explicit requests pass through unchanged.
+	assert resolve_auto_backend(.lightpanda, false, true) == .lightpanda
+	assert resolve_auto_backend(.chromium, true, false) == .chromium
+	// Auto: Lightpanda preferred when found, Chromium next, then
+	// Lightpanda again (pinned-download path) when neither exists.
+	assert resolve_auto_backend(.auto, true, true) == .lightpanda
+	assert resolve_auto_backend(.auto, true, false) == .lightpanda
+	assert resolve_auto_backend(.auto, false, true) == .chromium
+	assert resolve_auto_backend(.auto, false, false) == .lightpanda
+}
+
 fn test_pinned_asset_for_unknown_arch_errors() {
 	mut got_err := false
 	if a := pinned_asset_for('mips') {

@@ -10,6 +10,11 @@ module vpanda
 pub enum BackendKind {
 	lightpanda
 	chromium
+	// auto is a launch-time request only (never a Browser.backend
+	// value): resolve_auto_backend picks Lightpanda when its binary is
+	// present, otherwise Chromium when installed, otherwise Lightpanda
+	// (which then downloads the pinned binary or errors clearly).
+	auto
 }
 
 // Capability is one backend's support matrix: which CDP domains exist

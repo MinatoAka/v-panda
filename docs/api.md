@@ -34,7 +34,14 @@ classified, so new API always gets a conscious tier.
 #### `pub fn backend_from_env() BackendKind`
 
 backend_from_env reads the chosen backend from VPANDA_BACKEND
-('chromium' → chromium, anything else → lightpanda default).
+('chromium' → chromium, 'auto' → auto, anything else → lightpanda default).
+
+#### `pub fn resolve_auto_backend(requested BackendKind, lightpanda_found bool, chromium_found bool) BackendKind`
+
+resolve_auto_backend resolves a launch-time backend request against
+local binary availability. Explicit requests pass through unchanged;
+.auto prefers Lightpanda, then Chromium, then Lightpanda again (its
+pinned-download path), so auto never invents a backend from nothing.
 
 ### vpanda/browser.v
 
@@ -185,6 +192,11 @@ reported at the end.
 pub enum BackendKind {
 lightpanda
 chromium
+// auto is a launch-time request only (never a Browser.backend
+// value): resolve_auto_backend picks Lightpanda when its binary is
+// present, otherwise Chromium when installed, otherwise Lightpanda
+// (which then downloads the pinned binary or errors clearly).
+auto
 }
 ```
 
@@ -580,6 +592,8 @@ on every backend, not dependent on a single event domain.
 
 resolve_binary picks the binary path by the priority above. An empty
 string means that source is unavailable.
+
+#### `pub fn chromium_binary_found() bool`
 
 #### `pub const pinned_lightpanda_version = '1.0.11'`
 

@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/MinatoAka/v-panda/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/MinatoAka/v-panda/ci.yml?branch=main"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue.svg"></a>
-  <a href="releases"><img alt="Version: 0.7.3" src="https://img.shields.io/badge/Version-0.7.3-blueviolet"></a>
+  <a href="releases"><img alt="Version: 0.8.0" src="https://img.shields.io/badge/Version-0.8.0-blueviolet"></a>
   <a href="https://lightpanda.io"><img alt="Engine: Lightpanda via CDP" src="https://img.shields.io/badge/Engine-Lightpanda%20via%20CDP-lightgrey"></a>
   <a href="https://saweria.co/AKaAturDompet"><img src="https://img.shields.io/badge/Support-Saweria-orange" alt="Support via Saweria"></a>
 </p>
@@ -40,7 +40,10 @@ No manual engine install is needed: if no Lightpanda binary is found,
 the first `launch()` downloads the pinned release (1.0.11, SHA-256
 verified) into `~/.cache/vpanda`. Discovery order:
 `LaunchOptions.binary` → `VPANDA_BINARY` env → PATH →
-`~/.local/bin/lightpanda` → pinned download.
+`~/.local/bin/lightpanda` → pinned download. Backend choice itself is
+always explicit (default Lightpanda); opt into autodetection with
+`BackendKind.auto` / `VPANDA_BACKEND=auto` to prefer a locally present
+Lightpanda, then a locally installed Chromium.
 
 Prefer your own binary? Install [upstream Lightpanda](https://lightpanda.io),
 or place a release build yourself:

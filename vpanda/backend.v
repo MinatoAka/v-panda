@@ -24,12 +24,50 @@ pub fn resolve_binary(env_value string, path_value string, home string) string {
 }
 
 // backend_from_env reads the chosen backend from VPANDA_BACKEND
-// ('chromium' → chromium, anything else → lightpanda default).
+// ('chromium' → chromium, 'auto' → auto, anything else → lightpanda default).
 pub fn backend_from_env() BackendKind {
-	if os.getenv('VPANDA_BACKEND') == 'chromium' {
+	env := os.getenv('VPANDA_BACKEND')
+	if env == 'chromium' {
+		return .chromium
+	}
+	if env == 'auto' {
+		return .auto
+	}
+	return .lightpanda
+}
+
+// resolve_auto_backend resolves a launch-time backend request against
+// local binary availability. Explicit requests pass through unchanged;
+// .auto prefers Lightpanda, then Chromium, then Lightpanda again (its
+// pinned-download path), so auto never invents a backend from nothing.
+pub fn resolve_auto_backend(requested BackendKind, lightpanda_found bool, chromium_found bool) BackendKind {
+	if requested != .auto {
+		return requested
+	}
+	if lightpanda_found {
+		return .lightpanda
+	}
+	if chromium_found {
 		return .chromium
 	}
 	return .lightpanda
+}
+
+fn lightpanda_binary_found() bool {
+	env := os.getenv('VPANDA_BINARY')
+	if env != '' && os.exists(env) {
+		return true
+	}
+	found := os.find_abs_path_of_executable('lightpanda') or { '' }
+	if found != '' && os.exists(found) {
+		return true
+	}
+	return os.exists('${os.home_dir()}/.local/bin/lightpanda')
+}
+
+pub fn chromium_binary_found() bool {
+	p := resolve_chromium_binary('')
+	return p != '' && os.exists(p)
 }
 
 pub const pinned_lightpanda_version = '1.0.11'

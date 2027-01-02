@@ -111,6 +111,9 @@ jobs:
       - name: Cross-backend example (Lightpanda)
         run: |
           VPANDA_BACKEND=lightpanda /tmp/cross_backend | tee /tmp/cross-lp.log; grep -q 'CROSS_OK backend=lightpanda' /tmp/cross-lp.log
+      - name: Auto backend resolves to Lightpanda when installed
+        run: |
+          VPANDA_BACKEND=auto /tmp/cross_backend | tee /tmp/cross-auto-lp.log; grep -q 'CROSS_OK backend=lightpanda' /tmp/cross-auto-lp.log
       - name: Screenshot example (Lightpanda)
         run: |
           VPANDA_SCREENSHOT_PATH=/tmp/shot-lp.png /tmp/screenshot | tee /tmp/shot-lp.log; grep -q 'SCREENSHOT_OK backend=lightpanda' /tmp/shot-lp.log
@@ -189,6 +192,9 @@ jobs:
       - name: Cross-backend example (Chromium)
         run: |
           VPANDA_BACKEND=chromium /tmp/cross_backend | tee /tmp/cross-ch.log; grep -q 'CROSS_OK backend=chromium' /tmp/cross-ch.log
+      - name: Auto backend resolves to Chromium when Lightpanda absent
+        run: |
+          VPANDA_BACKEND=auto /tmp/cross_backend | tee /tmp/cross-auto-ch.log; grep -q 'CROSS_OK backend=chromium' /tmp/cross-auto-ch.log
       - name: Screenshot example (Chromium)
         run: |
           VPANDA_BACKEND=chromium VPANDA_SCREENSHOT_PATH=/tmp/shot-ch.png /tmp/screenshot | tee /tmp/shot-ch.log; grep -q 'SCREENSHOT_OK backend=chromium' /tmp/shot-ch.log

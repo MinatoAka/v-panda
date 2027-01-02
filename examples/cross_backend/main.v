@@ -8,7 +8,7 @@ fn run() ! {
 	defer {
 		browser.close() or { eprintln('close failed: ${err}') }
 	}
-	name := if backend == .chromium { 'chromium' } else { 'lightpanda' }
+	name := if browser.backend == .chromium { 'chromium' } else { 'lightpanda' }
 
 	mut page := browser.new_page()!
 	page.goto_with('https://example.com', vpanda.GotoOptions{

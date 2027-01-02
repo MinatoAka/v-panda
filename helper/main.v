@@ -80,6 +80,8 @@ fn (mut h Helper) handle(req map[string]json2.Any) !json2.Any {
 			}
 			backend := if req_str(req, 'backend') == 'chromium' {
 				vpanda.BackendKind.chromium
+			} else if req_str(req, 'backend') == 'auto' {
+				vpanda.BackendKind.auto
 			} else {
 				vpanda.BackendKind.lightpanda
 			}

@@ -69,6 +69,11 @@ CI fails when it drifts.
   `scripts/install-helper.sh`. VPM module installs stay source-only
   (no post-install hooks); the helper is the optional add-on for
   non-V agent tools.
+- Opt-in backend autodetect: `BackendKind.auto` /
+  `VPANDA_BACKEND=auto` picks Lightpanda when its binary is present,
+  else Chromium when installed, else the Lightpanda pinned-download
+  path. The default remains explicit Lightpanda — the library never
+  switches engines implicitly.
 - Session recovery: when the engine is killed mid-flight (LMK/crash),
   `auto_recover` (default on) relaunches it, recreates registered
   pages, reloads each page's last URL, and retries the failed call
